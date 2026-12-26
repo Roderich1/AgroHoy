@@ -189,6 +189,36 @@ export function createOpenAiExtractor({
   };
 }
 
+async function safeUpstreamErrorDetail(response, apiKey) {
+  try {
+    const raw = await readBody(
+      response.body,
+      4096,
+      () => new Error('error_body_too_large'),
+    );
+    const text = raw.toString('utf8');
+    let summary = text;
+    try {
+      const parsed = JSON.parse(text);
+      const status = typeof parsed?.error?.status === 'string' ? parsed.error.status : '';
+      const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
+      if (status || message) {
+        summary = [status, message].filter(Boolean).join(': ');
+      }
+    } catch {
+      // Keep plain-text snippet fallback.
+    }
+    return summary
+      .replaceAll(apiKey, '[redacted]')
+      .replaceAll(/\s+/g, ' ')
+      .trim()
+      .slice(0, 240) || 'empty_body';
+  } catch {
+    await response.body?.cancel().catch(() => {});
+    return 'unreadable_body';
+  }
+}
+
 export function createGeminiExtractor({
   apiKey,
   model = 'gemini-2.5-flash',
@@ -236,7 +266,8 @@ export function createGeminiExtractor({
         }),
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        const detail = await safeUpstreamErrorDetail(response, apiKey);
+        console.error(`Gemini upstream HTTP ${response.status}: ${detail}`);
         throw new ProxyError(response.status === 429 ? 429 : 503, 'model_unavailable');
       }
       const raw = await readBody(
@@ -262,6 +293,7 @@ export function createGeminiExtractor({
       if (error instanceof ProxyError) throw error;
       if (cancellation.aborted) throw new ProxyError(504, 'model_timeout');
       if (error instanceof SyntaxError) throw new ProxyError(422, 'invalid_extraction');
+      console.error(`Gemini transport error: ${error?.name ?? 'Error'}`);
       throw new ProxyError(503, 'model_unavailable');
     }
   };
