@@ -1,0 +1,75 @@
+import 'schema.drift';
+
+-- Local cash ledger. All monetary columns are integer cents (BOB).
+CREATE TABLE caja_movimientos (
+    id TEXT NOT NULL PRIMARY KEY,
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    fecha TEXT NOT NULL CHECK (length(fecha) = 10 AND date(fecha, '+0 days') IS fecha),
+    categoria TEXT NOT NULL CHECK (categoria IN (
+      'PAGO_INDUSTRIA', 'DEVOLUCION_PROVEEDOR', 'INTERES_BANCARIO', 'RECUPERACION_PRESTAMO',
+      'INGRESO_OTRO', 'GASTO_AGRICOLA', 'GASTO_PERSONAL', 'PRESTAMO_TERCERO',
+      'EGRESO_OTRO', 'ANTICIPO_SOCIO', 'PAGO_SOCIO', 'ARRASTRE_CAMPANA',
+      'SALDO_INICIAL_CAJA', 'APORTE_SOCIO', 'RETIRO_ANTICIPO_SOCIO'
+    )),
+    concepto TEXT NOT NULL CHECK (length(trim(concepto)) BETWEEN 1 AND 240),
+    monto_bruto_bs INTEGER NOT NULL CHECK (monto_bruto_bs BETWEEN 1 AND 99999999999999),
+    retencion_bs INTEGER NOT NULL DEFAULT 0 CHECK (retencion_bs >= 0 AND retencion_bs < monto_bruto_bs),
+    productor_id TEXT REFERENCES productores(id) ON DELETE RESTRICT,
+    campana_origen_id TEXT REFERENCES campanas(id) ON DELETE RESTRICT,
+    origen_tabla TEXT CHECK (origen_tabla IS NULL OR origen_tabla IN (
+      'notas_compra', 'liquidaciones_venta', 'costos_operativos', 'tercero_abonos'
+    )),
+    origen_id TEXT,
+    motivo_anulacion TEXT CHECK (motivo_anulacion IS NULL OR length(trim(motivo_anulacion)) BETWEEN 1 AND 200),
+    anulado_at INTEGER,
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    CHECK (categoria = 'INTERES_BANCARIO' OR retencion_bs = 0),
+    CHECK ((categoria IN ('ANTICIPO_SOCIO', 'APORTE_SOCIO', 'RETIRO_ANTICIPO_SOCIO', 'PAGO_SOCIO')) = (productor_id IS NOT NULL)),
+    CHECK ((categoria = 'ARRASTRE_CAMPANA') = (campana_origen_id IS NOT NULL)),
+    CHECK (campana_origen_id IS NULL OR campana_origen_id <> campana_id),
+    CHECK ((origen_tabla IS NULL) = (origen_id IS NULL)),
+    CHECK ((motivo_anulacion IS NULL) = (anulado_at IS NULL))
+) STRICT AS CajaMovimiento;
+
+-- A measurement is evidence only: it never posts a cash movement.
+CREATE TABLE caja_verificaciones (
+    id TEXT NOT NULL PRIMARY KEY,
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    fecha_corte TEXT NOT NULL CHECK (length(fecha_corte) = 10 AND date(fecha_corte, '+0 days') IS fecha_corte),
+    saldo_observado_bs INTEGER NOT NULL CHECK (saldo_observado_bs BETWEEN -99999999999999 AND 99999999999999),
+    saldo_libros_bs INTEGER NOT NULL CHECK (saldo_libros_bs BETWEEN -99999999999999 AND 99999999999999),
+    referencia TEXT NOT NULL CHECK (length(trim(referencia)) BETWEEN 1 AND 240),
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR'))
+) STRICT AS CajaVerificacion;
+
+-- A bilateral transfer of a claim. It has no cash effect.
+CREATE TABLE compensaciones_socios (
+    id TEXT NOT NULL PRIMARY KEY,
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    fecha TEXT NOT NULL CHECK (length(fecha) = 10 AND date(fecha, '+0 days') IS fecha),
+    socio_origen_id TEXT NOT NULL REFERENCES productores(id) ON DELETE RESTRICT,
+    socio_destino_id TEXT NOT NULL REFERENCES productores(id) ON DELETE RESTRICT,
+    concepto TEXT NOT NULL CHECK (length(trim(concepto)) BETWEEN 1 AND 240),
+    monto_bs INTEGER NOT NULL CHECK (monto_bs BETWEEN 1 AND 99999999999999),
+    motivo_anulacion TEXT CHECK (motivo_anulacion IS NULL OR length(trim(motivo_anulacion)) BETWEEN 1 AND 200),
+    anulado_at INTEGER,
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    CHECK (socio_origen_id <> socio_destino_id),
+    CHECK ((motivo_anulacion IS NULL) = (anulado_at IS NULL))
+) STRICT AS CompensacionSocio;
+
+CREATE INDEX idx_caja_movimientos_campana_fecha ON caja_movimientos (campana_id, fecha, created_at, id);
+CREATE UNIQUE INDEX idx_caja_movimientos_origen ON caja_movimientos (origen_tabla, origen_id)
+    WHERE origen_tabla IS NOT NULL AND origen_id IS NOT NULL AND anulado_at IS NULL;
+CREATE UNIQUE INDEX idx_caja_movimientos_saldo_inicial ON caja_movimientos (campana_id)
+    WHERE categoria = 'SALDO_INICIAL_CAJA' AND anulado_at IS NULL;
+CREATE UNIQUE INDEX idx_caja_movimientos_arrastre_origen ON caja_movimientos (campana_origen_id)
+    WHERE campana_origen_id IS NOT NULL AND anulado_at IS NULL;
+CREATE INDEX idx_caja_verificaciones_campana_fecha ON caja_verificaciones (campana_id, fecha_corte, created_at, id);
+CREATE INDEX idx_compensaciones_socios_campana_fecha ON compensaciones_socios (campana_id, fecha, created_at, id);

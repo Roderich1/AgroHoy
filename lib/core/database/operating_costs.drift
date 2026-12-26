@@ -1,0 +1,53 @@
+import 'schema.drift';
+
+-- Operational recognition is independent of cash collection and the Kardex.
+CREATE TABLE costos_operativos (
+    id TEXT NOT NULL PRIMARY KEY,
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    fecha TEXT NOT NULL,
+    categoria TEXT NOT NULL CHECK (categoria IN (
+        'SEMILLA', 'VENTA_SEMILLA_TERCERO', 'ABONO_BASE', 'FLETE_INSUMOS',
+        'FLETE_GRANO', 'COSECHA', 'MAQUINARIA', 'DIESEL'
+    )),
+    detalle TEXT NOT NULL CHECK (length(trim(detalle)) BETWEEN 1 AND 200),
+    cantidad INTEGER NOT NULL CHECK (cantidad BETWEEN 1 AND 999999999999),
+    precio_unitario_bs INTEGER NOT NULL CHECK (precio_unitario_bs BETWEEN 1 AND 999999999999),
+    modo_registro TEXT NOT NULL DEFAULT 'CANTIDAD_PRECIO' CHECK (modo_registro IN ('CANTIDAD_PRECIO', 'MONTO_DIRECTO')),
+    unidad TEXT NOT NULL DEFAULT 'global' CHECK (unidad IN ('bolsa', 'kg', 'TN', 'ha', 'turril', 'hora', 'global')),
+    moneda TEXT NOT NULL DEFAULT 'BOB' CHECK (moneda IN ('BOB', 'USD')),
+    tipo_cambio INTEGER NOT NULL DEFAULT 10000 CHECK (tipo_cambio BETWEEN 1 AND 9999999999),
+    precio_unitario_orig INTEGER NOT NULL DEFAULT 10000 CHECK (precio_unitario_orig BETWEEN 0 AND 999999999999),
+    estado_cobro TEXT CHECK (estado_cobro IS NULL OR estado_cobro IN ('COBRADO', 'FIADO')),
+    tercero_nombre TEXT CHECK (tercero_nombre IS NULL OR length(trim(tercero_nombre)) BETWEEN 1 AND 120),
+    bruto_bs INTEGER NOT NULL CHECK (bruto_bs BETWEEN 1 AND 99999999999999),
+    descuento_diesel_bs INTEGER NOT NULL DEFAULT 0 CHECK (descuento_diesel_bs >= 0 AND descuento_diesel_bs <= bruto_bs),
+    total_bs INTEGER NOT NULL CHECK (total_bs = bruto_bs - descuento_diesel_bs),
+    referencia TEXT CHECK (length(trim(referencia)) BETWEEN 1 AND 120),
+    base_reparto TEXT NOT NULL CHECK (base_reparto IN ('DIRECTO', 'IGUAL', 'HECTAREAS', 'PONDERADO')),
+    motivo_anulacion TEXT CHECK (length(trim(motivo_anulacion)) BETWEEN 1 AND 200),
+    anulado_at INTEGER,
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK (descuento_diesel_bs = 0 OR categoria = 'COSECHA'),
+    CHECK (modo_registro <> 'MONTO_DIRECTO' OR (cantidad = 10000 AND unidad = 'global')),
+    CHECK (moneda <> 'BOB' OR tipo_cambio = 10000),
+    CHECK (categoria = 'VENTA_SEMILLA_TERCERO' OR (estado_cobro IS NULL AND tercero_nombre IS NULL)),
+    CHECK (estado_cobro <> 'FIADO' OR tercero_nombre IS NOT NULL),
+    CHECK ((motivo_anulacion IS NULL) = (anulado_at IS NULL))
+) STRICT AS CostoOperativo;
+
+CREATE TABLE costos_operativos_repartos (
+    id TEXT NOT NULL PRIMARY KEY,
+    costo_id TEXT NOT NULL REFERENCES costos_operativos(id) ON DELETE RESTRICT,
+    productor_id TEXT NOT NULL REFERENCES productores(id) ON DELETE RESTRICT,
+    peso INTEGER NOT NULL CHECK (peso BETWEEN 1 AND 999999999999),
+    monto_bs INTEGER NOT NULL CHECK (monto_bs BETWEEN 0 AND 99999999999999),
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(costo_id, productor_id)
+) STRICT AS CostoOperativoReparto;
+
+CREATE INDEX idx_costos_operativos_campana ON costos_operativos(campana_id, fecha, created_at, id);
+CREATE INDEX idx_costos_repartos_productor ON costos_operativos_repartos(productor_id);

@@ -1,0 +1,7 @@
+# Copy to android/key.properties only when explicitly choosing file-based signing.
+# Never commit the populated file or keystore. Relative storeFile resolves from
+# android/. On Windows use forward slashes or escaped backslashes in paths.
+storeFile=
+storePassword=
+keyAlias=
+keyPassword=

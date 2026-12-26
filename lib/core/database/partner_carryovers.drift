@@ -1,0 +1,18 @@
+import 'schema.drift';
+
+-- Opening partner claims are not cash movements. Preserve their exact sign.
+CREATE TABLE arrastres_saldos_socios (
+  id TEXT NOT NULL PRIMARY KEY,
+  campana_origen_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+  campana_destino_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+  productor_id TEXT NOT NULL REFERENCES productores(id) ON DELETE RESTRICT,
+  fecha TEXT NOT NULL CHECK (length(fecha) = 10 AND date(fecha, '+0 days') IS fecha),
+  saldo_bs INTEGER NOT NULL CHECK (saldo_bs BETWEEN -99999999999999 AND 99999999999999 AND saldo_bs <> 0),
+  sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  CHECK (campana_origen_id <> campana_destino_id),
+  UNIQUE (campana_origen_id, productor_id)
+) STRICT AS ArrastreSaldoSocio;
+
+CREATE INDEX idx_arrastres_saldos_socios_destino ON arrastres_saldos_socios(campana_destino_id, productor_id);

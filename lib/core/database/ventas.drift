@@ -1,0 +1,48 @@
+import 'schema.drift';
+
+-- Grain harvest sale liquidations and per-trip / adjustment delivery items.
+-- Weights use scale 4 kg (= scale 7 metric tonnes); prices per tonne use
+-- scale 4 Bs/TN; monetary totals use scale 2 cents.
+CREATE TABLE liquidaciones_venta (
+    id TEXT NOT NULL PRIMARY KEY,
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    industria TEXT NOT NULL CHECK (length(industria) <= 120),
+    acopio TEXT CHECK (length(acopio) <= 120),
+    cliente TEXT CHECK (length(cliente) <= 120),
+    grano TEXT NOT NULL DEFAULT 'SOYA' CHECK (length(grano) <= 60),
+    fecha_pago TEXT,
+    estado_pago TEXT NOT NULL DEFAULT 'PENDIENTE' CHECK (estado_pago IN ('PENDIENTE', 'PARCIAL', 'PAGADA')),
+    precio_tn_bs INTEGER NOT NULL CHECK (precio_tn_bs >= 0) CHECK (precio_tn_bs BETWEEN 0 AND 999999999999),
+    foto_boleta_url TEXT,
+    total_impreso_bs INTEGER NOT NULL CHECK (total_impreso_bs BETWEEN -99999999999999 AND 99999999999999),
+    observaciones TEXT,
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000)
+) STRICT AS LiquidacionVenta;
+
+CREATE TABLE entrega_grano_items (
+    id TEXT NOT NULL PRIMARY KEY,
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    liquidacion_venta_id TEXT NOT NULL REFERENCES liquidaciones_venta(id) ON DELETE CASCADE,
+    campana_lote_id TEXT NOT NULL REFERENCES campana_lotes(id) ON DELETE RESTRICT,
+    productor_id TEXT NOT NULL REFERENCES productores(id) ON DELETE RESTRICT,
+    fecha_ingreso TEXT NOT NULL,
+    nro_guia TEXT NOT NULL CHECK (length(nro_guia) <= 60),
+    placa TEXT CHECK (length(placa) <= 30),
+    peso_neto_kg INTEGER NOT NULL CHECK (peso_neto_kg <> 0) CHECK (peso_neto_kg BETWEEN -999999999999 AND 999999999999),
+    descuento_kg INTEGER NOT NULL DEFAULT 0 CHECK (descuento_kg >= 0) CHECK (descuento_kg BETWEEN 0 AND 999999999999),
+    peso_liquido_kg INTEGER NOT NULL CHECK (peso_liquido_kg BETWEEN -999999999999 AND 999999999999),
+    precio_unit_bs INTEGER NOT NULL CHECK (precio_unit_bs >= 0) CHECK (precio_unit_bs BETWEEN 0 AND 999999999999),
+    total_bs INTEGER NOT NULL CHECK (total_bs BETWEEN -99999999999999 AND 99999999999999),
+    peso_liquido_auditado_kg INTEGER CHECK (peso_liquido_auditado_kg IS NULL OR peso_liquido_auditado_kg BETWEEN -999999999999 AND 999999999999),
+    observaciones TEXT,
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000)
+) STRICT AS EntregaGranoItem;
+
+CREATE INDEX idx_liquidaciones_venta_campana ON liquidaciones_venta (campana_id, created_at);
+
+CREATE INDEX idx_entrega_grano_liq ON entrega_grano_items (liquidacion_venta_id);
+
+CREATE INDEX idx_entrega_grano_lote_prod ON entrega_grano_items (campana_lote_id, productor_id);

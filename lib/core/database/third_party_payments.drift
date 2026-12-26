@@ -1,0 +1,15 @@
+import 'schema.drift';
+
+-- Actual BOB payments collected per TERCERO_POR_COBRAR purchase line item.
+CREATE TABLE tercero_abonos (
+    id TEXT NOT NULL PRIMARY KEY,
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    nota_compra_item_id TEXT NOT NULL REFERENCES nota_compra_items(id) ON DELETE RESTRICT,
+    fecha_abono TEXT NOT NULL,
+    monto_bs INTEGER NOT NULL CHECK (monto_bs > 0) CHECK (monto_bs BETWEEN 1 AND 99999999999999),
+    observaciones TEXT,
+    created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000),
+    updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000)
+) STRICT AS TerceroAbono;
+
+CREATE INDEX idx_tercero_abonos_item ON tercero_abonos (nota_compra_item_id);

@@ -1,0 +1,21 @@
+import 'schema.drift';
+
+-- Quick field notes inbox (Phase 13). Converts atomically into a purchase,
+-- operating cost, or cash movement without losing field context offline.
+CREATE TABLE apuntes_campo (
+    id TEXT NOT NULL PRIMARY KEY,
+    campana_id TEXT NOT NULL REFERENCES campanas(id) ON DELETE RESTRICT,
+    fecha TEXT NOT NULL CHECK (length(fecha) = 10 AND date(fecha, '+0 days') IS fecha),
+    nota TEXT NOT NULL CHECK (length(trim(nota)) BETWEEN 1 AND 300),
+    monto_estimado_bs INTEGER CHECK (monto_estimado_bs IS NULL OR monto_estimado_bs BETWEEN 1 AND 99999999999999),
+    foto_url TEXT,
+    estado TEXT NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE', 'CONVERTIDO', 'DESCARTADO')),
+    destino_tipo TEXT CHECK (destino_tipo IS NULL OR destino_tipo IN ('COMPRA', 'COSTO_OPERATIVO', 'CAJA')),
+    destino_id TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED', 'ERROR')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK ((estado = 'CONVERTIDO') = (destino_tipo IS NOT NULL AND destino_id IS NOT NULL))
+) STRICT AS ApunteCampo;
+
+CREATE INDEX idx_apuntes_campo_campana_estado ON apuntes_campo(campana_id, estado, fecha, created_at, id);
