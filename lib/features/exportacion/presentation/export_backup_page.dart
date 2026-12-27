@@ -5,11 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
+import '../../../core/theme/app_semantic_colors.dart';
 import '../../../core/widgets/campaign_app_bar_title.dart';
+import '../../../core/widgets/collapsible_details_section.dart';
 import '../../../core/widgets/database_error_mapper.dart';
 import '../../../core/widgets/empty_state_view.dart';
+import '../../../core/widgets/field_date_chips.dart';
+import '../../../core/widgets/field_feedback.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/soft_icon_box.dart';
+import '../../../core/widgets/status_badge.dart';
 import '../../caja_comun/data/cash_ledger_repository.dart';
 import '../../caja_comun/domain/cash_ledger.dart';
 import '../../campanas/data/campanas_providers.dart';
@@ -158,6 +163,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
       final file = await ref
           .read(excelExportServiceProvider)
           .exportProducerWorkbookFile(snapshot);
+      ref.invalidate(recentExportsProvider);
       _setSuccess(
         'Excel de ${producer.nombre} generado: ${_baseName(file.path)}',
         filePath: file.path,
@@ -180,6 +186,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
       final file = await ref
           .read(pdfExportServiceProvider)
           .exportProducerSettlementPdfFile(snapshot);
+      ref.invalidate(recentExportsProvider);
       _setSuccess(
         'PDF de ${producer.nombre} generado: ${_baseName(file.path)}',
         filePath: file.path,
@@ -196,6 +203,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
       final file = await ref
           .read(excelExportServiceProvider)
           .exportCampaignWorkbookFile(snapshot);
+      ref.invalidate(recentExportsProvider);
       _setSuccess(
         'Libro general de ${campaign.nombre} generado: ${_baseName(file.path)}',
         filePath: file.path,
@@ -245,6 +253,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
       final file = asPdf
           ? await exporter.writePdf(report)
           : await exporter.writeExcel(report);
+      ref.invalidate(recentExportsProvider);
       final formatLabel = asPdf ? 'PDF' : 'Excel';
       _setSuccess(
         'Liquidación integral $formatLabel de ${producer.nombre} generada: ${_baseName(file.path)}',
@@ -266,12 +275,59 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
       final file = asPdf
           ? await exporter.writePdf(report)
           : await exporter.writeExcel(report);
+      ref.invalidate(recentExportsProvider);
       final formatLabel = asPdf ? 'PDF' : 'Excel';
       _setSuccess(
         'Cierre de caja $formatLabel de ${campaign.nombre} generado: ${_baseName(file.path)}',
         filePath: file.path,
         subject: 'Cierre de caja común - ${campaign.nombre}',
       );
+    });
+  }
+
+  Future<void> _openCustomExportSheet(
+    Campana campaign,
+    List<Productor> producers,
+  ) async {
+    final request = await showCustomExportSheet(
+      context,
+      campaign: campaign,
+      producers: producers,
+    );
+    if (request == null || !mounted) {
+      return;
+    }
+
+    await _runBusy(() async {
+      final file = await ref
+          .read(customExportServiceProvider)
+          .exportToFile(request);
+      ref.invalidate(recentExportsProvider);
+      triggerSuccessHaptic();
+      final fileName = _baseName(file.path);
+      final subject =
+          'Reporte personalizado ${campaign.nombre} (${request.format.extension.toUpperCase()})';
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _statusIsError = false;
+        _statusMessage = 'Reporte personalizado generado: $fileName';
+        _lastExportedPath = file.path;
+        _lastExportedSubject = subject;
+      });
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Reporte generado: $fileName'),
+            action: SnackBarAction(
+              label: 'Compartir',
+              onPressed: () => _shareFile(file.path, subject: subject),
+            ),
+          ),
+        );
     });
   }
 
@@ -282,6 +338,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
           .read(localBackupServiceProvider)
           .createBackupZip(db: db);
       await _refreshBackups();
+      ref.invalidate(backupFreshnessProvider);
       _setSuccess(
         'Respaldo creado (${_baseName(result.zipPath)}, ${result.photoCount} fotos).',
         filePath: result.zipPath,
@@ -327,6 +384,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
             },
           );
       await _refreshBackups();
+      ref.invalidate(backupFreshnessProvider);
       _setSuccess(
         'Respaldo restaurado (esquema v${result.schemaVersion}, '
         '${result.restoredPhotoCount} foto(s)).',
@@ -402,6 +460,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
             },
           );
       await _refreshBackups();
+      ref.invalidate(backupFreshnessProvider);
       _setSuccess(
         'Respaldo externo restaurado (${_baseName(externalFile.path)}, '
         'esquema v${result.schemaVersion}, ${result.restoredPhotoCount} foto(s)).',
@@ -546,6 +605,13 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
 
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final semantic =
+        theme.extension<AppSemanticColors>() ?? AppSemanticColors.light;
+    final freshness = ref
+        .watch(backupFreshnessProvider(selectedCampaign?.id ?? ''))
+        .value;
+    final recentExports =
+        ref.watch(recentExportsProvider).value ?? const <ExportedFileSummary>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -623,7 +689,7 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
           else ...[
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -641,12 +707,27 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
                           child: SectionHeader(
                             title: 'Liquidación por productor',
                             subtitle:
-                                'Genera Excel con Planilla Detallada, Resumen y Anexo de Notas, o comprobante PDF listo para compartir.',
+                                'Planilla Excel con fórmulas o comprobante PDF por socio.',
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        _ClarityMicroChip(
+                          label: 'Planilla + Anexo',
+                          colorScheme: colorScheme,
+                        ),
+                        _ClarityMicroChip(
+                          label: 'Integral + Caja',
+                          colorScheme: colorScheme,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     if (campaignProducers.isEmpty)
                       Text(
                         'Sin productores registrados en esta campaña.',
@@ -742,10 +823,10 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -763,12 +844,27 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
                           child: SectionHeader(
                             title: 'Libro general de campaña',
                             subtitle:
-                                'Incluye hojas Cuadre Físico, Puente Financiero, Cuentas por Cobrar y Ventas de Soya y Márgenes.',
+                                'Tablero Ejecutivo, Cuadre Físico, Puente, Terceros y Ventas.',
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        _ClarityMicroChip(
+                          label: 'Tablero + 4 hojas',
+                          colorScheme: colorScheme,
+                        ),
+                        _ClarityMicroChip(
+                          label: 'Cierre de caja',
+                          colorScheme: colorScheme,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Wrap(
                       spacing: 10,
                       runSpacing: 10,
@@ -816,10 +912,10 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
               ),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -842,7 +938,20 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
+                  if (freshness != null) ...[
+                    _BackupFreshnessCard(
+                      status: freshness,
+                      semantic: semantic,
+                      onShare: _isBusy
+                          ? null
+                          : (item) => _shareFile(
+                              item.path,
+                              subject: item.fileName,
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Wrap(
                     spacing: 10,
                     runSpacing: 10,
@@ -929,6 +1038,63 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
               ),
             ),
           ),
+          if (selectedCampaign != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SoftIconBox(
+                          icon: Icons.tune_rounded,
+                          color: colorScheme.primary,
+                          size: 38,
+                          iconSize: 19,
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: SectionHeader(
+                            title: 'Exportación a medida (Versátil)',
+                            subtitle:
+                                'Elige formato (.xlsx, .pdf o .csv), selecciona solo los módulos que necesitas y filtra por fechas o productor.',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: _isBusy
+                          ? null
+                          : () => _openCustomExportSheet(
+                              selectedCampaign,
+                              campaignProducers,
+                            ),
+                      icon: const Icon(Icons.tune_rounded),
+                      label: const Text('Configurar exportación a medida'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (recentExports.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _RecentExportsCard(
+              items: recentExports,
+              isBusy: _isBusy,
+              onShare: (item) => _shareFile(
+                item.path,
+                subject: item.fileName,
+              ),
+            ),
+          ],
         ],
       ),
     ),
@@ -940,5 +1106,565 @@ class _ExportBackupPageState extends ConsumerState<ExportBackupPage> {
   static String _baseName(String path) {
     final parts = path.split(RegExp(r'[/\\]'));
     return parts.isEmpty ? path : parts.last;
+  }
+}
+
+class _BackupFreshnessCard extends StatelessWidget {
+  const _BackupFreshnessCard({
+    required this.status,
+    required this.semantic,
+    required this.onShare,
+  });
+
+  final BackupFreshnessStatus status;
+  final AppSemanticColors semantic;
+  final void Function(LocalBackupSummary item)? onShare;
+
+  static String _formatDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static String _formatSizeKb(int bytes) {
+    final kb = (bytes + 512) ~/ 1024;
+    return '$kb KB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    final (String badgeLabel, Color bg, Color fg, String? subtitle) =
+        switch (status.level) {
+          BackupFreshnessLevel.fresh => (
+            'Al día',
+            semantic.successBg,
+            semantic.successFg,
+            'Último respaldo: ${_formatDate(status.lastBackupAt!)} · ${_formatSizeKb(status.lastBackupBytes ?? 0)}',
+          ),
+          BackupFreshnessLevel.stale => (
+            'Respaldo vencido (hace ${status.daysSinceLastBackup} días)',
+            semantic.warningBg,
+            semantic.warningFg,
+            'Último respaldo: ${_formatDate(status.lastBackupAt!)} · ${_formatSizeKb(status.lastBackupBytes ?? 0)}',
+          ),
+          BackupFreshnessLevel.missing => (
+            'Aún sin respaldo local',
+            semantic.warningBg,
+            semantic.warningFg,
+            'Tienes ${status.campaignRecordCount} registros en esta campaña.',
+          ),
+          BackupFreshnessLevel.none => (
+            'Aún sin respaldo local',
+            semantic.neutralBg,
+            semantic.neutralFg,
+            null,
+          ),
+        };
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Estado del respaldo local',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              StatusBadge(
+                label: badgeLabel,
+                backgroundColor: bg,
+                foregroundColor: fg,
+              ),
+            ],
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (status.recentBackups.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Divider(height: 12, color: colorScheme.outlineVariant),
+            for (final item in status.recentBackups)
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.fileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '${_formatDate(item.modifiedAt)} · ${_formatSizeKb(item.sizeBytes)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Compartir respaldo',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: onShare == null ? null : () => onShare!(item),
+                    icon: const Icon(Icons.share_outlined, size: 20),
+                  ),
+                ],
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ClarityMicroChip extends StatelessWidget {
+  const _ClarityMicroChip({
+    required this.label,
+    required this.colorScheme,
+  });
+
+  final String label;
+  final ColorScheme colorScheme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: colorScheme.outlineVariant),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+class _RecentExportsCard extends StatelessWidget {
+  const _RecentExportsCard({
+    required this.items,
+    required this.isBusy,
+    required this.onShare,
+  });
+
+  final List<ExportedFileSummary> items;
+  final bool isBusy;
+  final void Function(ExportedFileSummary item) onShare;
+
+  static String _formatDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static String _formatSizeKb(int bytes) {
+    final kb = (bytes + 512) ~/ 1024;
+    return kb < 1 ? '1 KB' : '$kb KB';
+  }
+
+  static (IconData, Color) _iconForExt(String ext, ColorScheme cs) {
+    switch (ext.toLowerCase()) {
+      case 'xlsx':
+        return (Icons.table_chart_outlined, cs.primary);
+      case 'pdf':
+        return (Icons.picture_as_pdf_outlined, cs.error);
+      case 'csv':
+        return (Icons.grid_on_outlined, cs.tertiary);
+      default:
+        return (Icons.insert_drive_file_outlined, cs.onSurfaceVariant);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SoftIconBox(
+                  icon: Icons.history_rounded,
+                  color: colorScheme.secondary,
+                  size: 38,
+                  iconSize: 19,
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: SectionHeader(
+                    title: 'Exportaciones recientes',
+                    subtitle:
+                        'Reenvía cualquiera de tus últimos reportes sin volver a generarlos.',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) Divider(height: 16, color: colorScheme.outlineVariant),
+              Builder(
+                builder: (context) {
+                  final item = items[i];
+                  final (icon, iconColor) = _iconForExt(
+                    item.extension,
+                    colorScheme,
+                  );
+                  return Row(
+                    children: [
+                      SoftIconBox(
+                        icon: icon,
+                        color: iconColor,
+                        size: 36,
+                        iconSize: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.fileName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${item.extension.toUpperCase()} · ${_formatDate(item.modifiedAt)} · ${_formatSizeKb(item.sizeBytes)}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: isBusy ? null : () => onShare(item),
+                        child: const Text('Compartir'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the versatile custom export configurator modal sheet.
+Future<CustomExportRequest?> showCustomExportSheet(
+  BuildContext context, {
+  required Campana campaign,
+  required List<Productor> producers,
+}) {
+  return showModalBottomSheet<CustomExportRequest>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheetContext) => _CustomExportSheet(
+      campaign: campaign,
+      producers: producers,
+    ),
+  );
+}
+
+class _CustomExportSheet extends StatefulWidget {
+  const _CustomExportSheet({
+    required this.campaign,
+    required this.producers,
+  });
+
+  final Campana campaign;
+  final List<Productor> producers;
+
+  @override
+  State<_CustomExportSheet> createState() => _CustomExportSheetState();
+}
+
+class _CustomExportSheetState extends State<_CustomExportSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _fromDateController = TextEditingController();
+  final _toDateController = TextEditingController();
+
+  CustomExportFormat _format = CustomExportFormat.xlsx;
+  final Set<CustomExportModule> _selectedModules = <CustomExportModule>{
+    CustomExportModule.compras,
+    CustomExportModule.cajaComun,
+  };
+  String? _selectedProducerId;
+
+  @override
+  void dispose() {
+    _fromDateController.dispose();
+    _toDateController.dispose();
+    super.dispose();
+  }
+
+  void _toggleModule(CustomExportModule module, bool selected) {
+    setState(() {
+      if (selected) {
+        _selectedModules.add(module);
+      } else {
+        _selectedModules.remove(module);
+      }
+    });
+  }
+
+  void _submit() {
+    if (_selectedModules.isEmpty) {
+      return;
+    }
+    if (!(_formKey.currentState?.validate() ?? true)) {
+      return;
+    }
+    final fromRaw = _fromDateController.text.trim();
+    final toRaw = _toDateController.text.trim();
+    Navigator.of(context).pop(
+      CustomExportRequest(
+        campaignId: widget.campaign.id,
+        format: _format,
+        modules: _selectedModules,
+        fromDateIso: fromRaw.isEmpty ? null : fromRaw,
+        toDateIso: toRaw.isEmpty ? null : toRaw,
+        producerId: _selectedProducerId,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Exportación a medida',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Campaña: ${widget.campaign.nombre}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Formato de salida',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<CustomExportFormat>(
+                segments: const [
+                  ButtonSegment<CustomExportFormat>(
+                    value: CustomExportFormat.xlsx,
+                    label: Text('Excel (.xlsx)'),
+                  ),
+                  ButtonSegment<CustomExportFormat>(
+                    value: CustomExportFormat.pdf,
+                    label: Text('PDF (.pdf)'),
+                  ),
+                  ButtonSegment<CustomExportFormat>(
+                    value: CustomExportFormat.csv,
+                    label: Text('CSV (.csv)'),
+                  ),
+                ],
+                selected: <CustomExportFormat>{_format},
+                showSelectedIcon: false,
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    setState(() => _format = selection.first);
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Módulos (${_selectedModules.length})',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        label: const Text('Todos'),
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onPressed: () => setState(() {
+                          _selectedModules
+                            ..clear()
+                            ..addAll(CustomExportModule.values);
+                        }),
+                      ),
+                      ActionChip(
+                        label: const Text('Solo económico'),
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onPressed: () => setState(() {
+                          _selectedModules
+                            ..clear()
+                            ..addAll(CustomExportModule.economicOnly);
+                        }),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final module in CustomExportModule.values)
+                    FilterChip(
+                      label: Text(module.label),
+                      selected: _selectedModules.contains(module),
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                      onSelected: (selected) => _toggleModule(module, selected),
+                    ),
+                ],
+              ),
+              if (_selectedModules.isEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Selecciona al menos un módulo para generar el reporte.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              CollapsibleDetailsSection(
+                title: '+ Filtros por fecha y productor',
+                children: [
+                  const SizedBox(height: 6),
+                  FieldDateChips(
+                    controller: _fromDateController,
+                    label: 'Desde (opcional)',
+                    required: false,
+                    allowClear: true,
+                  ),
+                  const SizedBox(height: 12),
+                  FieldDateChips(
+                    controller: _toDateController,
+                    label: 'Hasta (opcional)',
+                    required: false,
+                    allowClear: true,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    key: ValueKey<String?>(
+                      'custom-exp-prod-$_selectedProducerId',
+                    ),
+                    initialValue: _selectedProducerId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Productor',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Todos los productores'),
+                      ),
+                      for (final p in widget.producers)
+                        DropdownMenuItem<String?>(
+                          value: p.id,
+                          child: Text(
+                            p.nombre,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _selectedProducerId = value),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: _selectedModules.isEmpty ? null : _submit,
+                icon: const Icon(Icons.download_done_rounded),
+                label: const Text('Generar y guardar'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

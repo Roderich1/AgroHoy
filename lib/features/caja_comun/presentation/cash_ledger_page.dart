@@ -14,6 +14,7 @@ import '../../../core/widgets/soft_icon_box.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../campanas/data/campanas_providers.dart';
 import '../../campanas/domain/campana_models.dart';
+import '../../exportacion/presentation/exportacion_providers.dart';
 import '../../ocr/presentation/quick_expense_scan_flow.dart';
 import '../domain/cash_ledger.dart';
 import 'cash_ledger_providers.dart';
@@ -257,7 +258,11 @@ class _CashLedgerBody extends ConsumerWidget {
             ),
             data: (snapshot) => TabBarView(
               children: [
-                _MovementsTab(snapshot: snapshot, isClosed: isClosed),
+                _MovementsTab(
+                  snapshot: snapshot,
+                  isClosed: isClosed,
+                  campaignName: selectedCampaign.nombre,
+                ),
                 _PartnersTab(snapshot: snapshot, isClosed: isClosed),
                 _VerificationsTab(snapshot: snapshot),
               ],
@@ -291,10 +296,15 @@ String _normalizeCashSearch(String input) => input
     .replaceAll('ñ', 'n');
 
 class _MovementsTab extends ConsumerStatefulWidget {
-  const _MovementsTab({required this.snapshot, required this.isClosed});
+  const _MovementsTab({
+    required this.snapshot,
+    required this.isClosed,
+    required this.campaignName,
+  });
 
   final CashLedgerSnapshot snapshot;
   final bool isClosed;
+  final String campaignName;
 
   @override
   ConsumerState<_MovementsTab> createState() => _MovementsTabState();
@@ -732,28 +742,74 @@ class _MovementsTabState extends ConsumerState<_MovementsTab> {
                           color: semantic.dangerFg,
                         ),
                       ),
-                    ] else if (!isClosed) ...[
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
-                          onPressed: () => _confirmVoidCash(
-                            context,
-                            title: 'Anular movimiento',
-                            label: entry.description,
-                            onConfirm: (reason) => ref
-                                .read(cashLedgerRepositoryProvider)
-                                .voidMovement(entry.id, reason: reason),
-                            successMessage: 'Movimiento anulado.',
-                          ),
-                          icon: const Icon(Icons.block_outlined, size: 18),
-                          label: const Text('Anular'),
-                        ),
-                      ),
                     ],
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                            ),
+                            onPressed: () async {
+                              try {
+                                final file = await ref
+                                    .read(pdfExportServiceProvider)
+                                    .exportCashMovementReceiptPdfFile(
+                                      campaignName: widget.campaignName,
+                                      entry: entry,
+                                    );
+                                await ref
+                                    .read(fileShareServiceProvider)
+                                    .shareFile(
+                                      file.path,
+                                      subject:
+                                          'Comprobante de caja · ${entry.date}',
+                                    );
+                              } catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          mapDatabaseErrorMessage(error),
+                                        ),
+                                      ),
+                                    );
+                                }
+                              }
+                            },
+                            icon: const Icon(
+                              Icons.picture_as_pdf_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Comprobante PDF'),
+                          ),
+                          if (!entry.isVoided && !isClosed)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: () => _confirmVoidCash(
+                                context,
+                                title: 'Anular movimiento',
+                                label: entry.description,
+                                onConfirm: (reason) => ref
+                                    .read(cashLedgerRepositoryProvider)
+                                    .voidMovement(entry.id, reason: reason),
+                                successMessage: 'Movimiento anulado.',
+                              ),
+                              icon: const Icon(Icons.block_outlined, size: 18),
+                              label: const Text('Anular'),
+                            ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

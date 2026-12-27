@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_scan_purchase_short">Escanear nota</string>
+    <string name="shortcut_scan_purchase_long">Escanear nota de compra</string>
+    <string name="shortcut_quick_note_short">Apunte rápido</string>
+    <string name="shortcut_quick_note_long">Nuevo apunte rápido</string>
+    <string name="shortcut_new_application_short">Nueva fumigada</string>
+    <string name="shortcut_new_application_long">Registrar fumigada</string>
+    <string name="widget_description">Resumen de caja, pendientes y accesos rápidos de AgroHoy</string>
+    <string name="widget_brand_title">AgroHoy</string>
+    <string name="widget_cash_label">Caja disponible</string>
+    <string name="widget_default_campaign">Sin campaña activa</string>
+    <string name="widget_default_cash">Sin campaña</string>
+    <string name="widget_default_pending">Abre AgroHoy para empezar</string>
+    <string name="widget_btn_scan">Escanear</string>
+    <string name="widget_btn_voice">Voz / Apunte</string>
+</resources>

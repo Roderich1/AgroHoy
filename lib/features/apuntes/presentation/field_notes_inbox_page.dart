@@ -12,6 +12,7 @@ import '../../../core/widgets/database_error_mapper.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/field_feedback.dart';
 import '../../../core/widgets/photo_viewer_dialog.dart';
+import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/soft_icon_box.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../aplicaciones/presentation/application_form_sheet.dart';
@@ -20,13 +21,17 @@ import '../../campanas/data/campanas_providers.dart';
 import '../../campanas/domain/campana_models.dart';
 import '../../compras/presentation/purchase_form_sheet.dart';
 import '../../costos_operativos/presentation/operating_cost_form_sheet.dart';
+import '../../inventario/presentation/bodega_providers.dart'
+    show formatKardexTimestamp;
 import '../../ocr/data/scan_queue_repository.dart';
 import '../../ocr/presentation/quick_expense_scan_flow.dart';
 import '../../ocr/presentation/scan_queue_sheet.dart';
 import '../../ocr/presentation/scan_runtime.dart';
 import '../data/field_notes_repository.dart';
+import '../data/voice_note_queue_store.dart';
 import 'field_notes_providers.dart';
 import 'quick_note_sheet.dart';
+import 'voice_note_runtime.dart';
 
 /// Opens the pending quick field notes inbox as a modal bottom sheet.
 Future<void> showFieldNotesInboxSheet(
@@ -389,6 +394,10 @@ class _PendingNotesList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notesAsync = ref.watch(pendingFieldNotesProvider(campaign.id));
+    final voiceNotes = ref
+        .watch(voiceNoteQueueProvider)
+        .where((item) => item.campaignId == campaign.id)
+        .toList(growable: false);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final semantic = context.semanticColors;
@@ -401,7 +410,7 @@ class _PendingNotesList extends ConsumerWidget {
         message: mapDatabaseErrorMessage(error),
       ),
       data: (notes) {
-        if (notes.isEmpty) {
+        if (notes.isEmpty && voiceNotes.isEmpty) {
           return const EmptyStateView(
             icon: Icons.check_circle_outline,
             title: 'Todo al día',
@@ -409,12 +418,19 @@ class _PendingNotesList extends ConsumerWidget {
           );
         }
 
+        final headerOffset = voiceNotes.isEmpty ? 0 : 1;
         return ListView.separated(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-          itemCount: notes.length,
+          itemCount: headerOffset + notes.length,
           separatorBuilder: (_, _) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
-            final note = notes[index];
+            if (voiceNotes.isNotEmpty && index == 0) {
+              return _VoiceNotesSection(
+                campaign: campaign,
+                items: voiceNotes,
+              );
+            }
+            final note = notes[index - headerOffset];
             final amount = note.montoEstimadoBs;
             return Card(
               child: Padding(
@@ -605,6 +621,215 @@ class _PendingNotesList extends ConsumerWidget {
           },
         );
       },
+    );
+  }
+}
+
+class _VoiceNotesSection extends ConsumerWidget {
+  const _VoiceNotesSection({required this.campaign, required this.items});
+
+  final Campana campaign;
+  final List<QueuedVoiceNote> items;
+
+  String _formatDuration(int ms) {
+    final totalSec = (ms / 1000).round().clamp(1, 3600);
+    final m = totalSec ~/ 60;
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Future<void> _discardVoice(
+    BuildContext context,
+    WidgetRef ref,
+    QueuedVoiceNote item,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('¿Descartar nota de voz?'),
+        content: const Text('Se eliminará el audio local y su transcripción.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Descartar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(voiceNoteQueueProvider.notifier).remove(item.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final semantic = context.semanticColors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader(title: 'Notas de voz'),
+        const SizedBox(height: 8),
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              final item = items[i];
+              final extraction = item.extraction;
+              final (label, bg, fg) = switch (item.state) {
+                QueuedVoiceNoteState.ready => (
+                  'Lista para revisar',
+                  semantic.successBg,
+                  semantic.successFg,
+                ),
+                QueuedVoiceNoteState.processing => (
+                  'Transcribiendo…',
+                  colorScheme.primaryContainer,
+                  colorScheme.onPrimaryContainer,
+                ),
+                QueuedVoiceNoteState.error => (
+                  'Error de audio',
+                  semantic.dangerBg,
+                  semantic.dangerFg,
+                ),
+                _ => (
+                  'Pendiente de señal',
+                  semantic.warningBg,
+                  semantic.warningFg,
+                ),
+              };
+              final amountCents = extraction?.amountCentsBob;
+
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SoftIconBox(
+                            icon: Icons.mic_rounded,
+                            color: fg,
+                            size: 38,
+                            iconSize: 19,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    StatusBadge(
+                                      label: label,
+                                      backgroundColor: bg,
+                                      foregroundColor: fg,
+                                    ),
+                                    Text(
+                                      '${_formatDuration(item.durationMs)} · ${formatKardexTimestamp(item.createdAtMicros)}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                                if (extraction != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    extraction.summary.isNotEmpty
+                                        ? extraction.summary
+                                        : extraction.transcript,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${extraction.intentLabel}'
+                                    '${amountCents != null ? ' · Bs ${ScaledDecimal.format(amountCents, scale: 2)}' : ''}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (item.state == QueuedVoiceNoteState.ready &&
+                              extraction != null)
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: () => showQuickNoteSheet(
+                                context,
+                                campaignId: campaign.id,
+                                initialVoiceExtraction: extraction,
+                                sourceVoiceJobId: item.id,
+                              ),
+                              icon: const Icon(
+                                Icons.rate_review_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Revisar'),
+                            ),
+                          if (item.state == QueuedVoiceNoteState.error)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: () async {
+                                await ref
+                                    .read(voiceNoteQueueProvider.notifier)
+                                    .retry(item.id);
+                                final runner = ref.read(
+                                  voiceNoteRuntimeProvider,
+                                );
+                                if (runner != null) {
+                                  unawaited(runner.drain());
+                                }
+                              },
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: const Text('Reintentar'),
+                            ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              foregroundColor: colorScheme.error,
+                            ),
+                            onPressed: () => _discardVoice(context, ref, item),
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            label: const Text('Descartar'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
     );
   }
 }

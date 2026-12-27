@@ -11,6 +11,7 @@ import '../../../core/widgets/dirty_form_guard.dart';
 import '../../../core/widgets/field_date_chips.dart';
 import '../../../core/widgets/field_decimal_input.dart';
 import '../../../core/widgets/field_feedback.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../apuntes/domain/field_note_models.dart';
 import '../../campanas/data/campanas_providers.dart';
@@ -78,6 +79,9 @@ Future<bool> showPurchaseFormSheet(
   QueuedScanReview? scanReview,
   FieldNotePrefill? fieldNotePrefill,
   PurchaseRepeatTemplate? repeatFrom,
+  String? initialSupplierId,
+  Producto? initialProduct,
+  String? initialQuantityText,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final rootNav =
@@ -96,6 +100,9 @@ Future<bool> showPurchaseFormSheet(
           scanReview: scanReview,
           fieldNotePrefill: fieldNotePrefill,
           repeatFrom: repeatFrom,
+          initialSupplierId: initialSupplierId,
+          initialProduct: initialProduct,
+          initialQuantityText: initialQuantityText,
         ),
       );
   if (result != null && messenger != null && messenger.mounted) {
@@ -138,12 +145,18 @@ class PurchaseFormSheet extends ConsumerStatefulWidget {
     this.scanReview,
     this.fieldNotePrefill,
     this.repeatFrom,
+    this.initialSupplierId,
+    this.initialProduct,
+    this.initialQuantityText,
   });
 
   final Campana campaign;
   final QueuedScanReview? scanReview;
   final FieldNotePrefill? fieldNotePrefill;
   final PurchaseRepeatTemplate? repeatFrom;
+  final String? initialSupplierId;
+  final Producto? initialProduct;
+  final String? initialQuantityText;
 
   @override
   ConsumerState<PurchaseFormSheet> createState() => _PurchaseFormSheetState();
@@ -186,6 +199,7 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
   late String _initialLinesSignature;
   bool _exchangeRateUserEdited = false;
   bool _applyingAutoExchangeRate = false;
+  int? _scannedUsdTotalCents;
   bool _autoMatchedSupplier = false;
   bool _supplierUserEdited = false;
   bool _autoMatchedProducts = false;
@@ -248,6 +262,9 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
           scale: ScaledDecimal.centsScale,
         );
       } else if (declared != null && currency == PurchaseCurrencies.usd) {
+        if (declared > 0) {
+          _scannedUsdTotalCents = declared;
+        }
         final rate = ScaledDecimal.tryParse(
           header['exchangeRate'] ?? '',
           scale: ScaledDecimal.priceScale,
@@ -272,17 +289,23 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
         }
       }
       _notesController.text = header['notes'] ?? '';
-      for (final row in extraction.lines) {
+      for (var i = 0; i < extraction.lines.length; i++) {
+        final row = extraction.lines[i];
         final rawLineCurrency = row['currency'];
         final lineCurrency =
             (rawLineCurrency == PurchaseCurrencies.usd ||
                 rawLineCurrency == PurchaseCurrencies.bob)
             ? rawLineCurrency!
             : _currency;
+        final rawSubtotal = row['subtotal']?.trim();
         _lines.add(
           PurchaseItemDraftData(
             readName: row['label'],
             readNotes: row['notes'],
+            readSubtotalText: (rawSubtotal == null || rawSubtotal.isEmpty)
+                ? null
+                : rawSubtotal,
+            ocrWarnings: ScanReviewEvidence.lineWarnings(extraction, i),
             quantityText: row['quantity'] ?? '',
             priceText: row['unitPrice'] ?? '',
             currency: lineCurrency,
@@ -349,6 +372,25 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
         );
       }
     }
+    final requestedSupplierId = widget.initialSupplierId?.trim();
+    if (requestedSupplierId != null &&
+        requestedSupplierId.isNotEmpty &&
+        _selectedSupplierId == null) {
+      _selectedSupplierId = requestedSupplierId;
+      _supplierUserEdited = true;
+    }
+    final requestedProduct = widget.initialProduct;
+    if (requestedProduct != null && _lines.isEmpty) {
+      _lines.add(
+        PurchaseItemDraftData(
+          selectedProduct: requestedProduct,
+          quantityText: widget.initialQuantityText?.trim() ?? '',
+          currency: _currency,
+          deliveryState: PurchaseDeliveryStates.porRecoger,
+        ),
+      );
+      _linesUserEdited = true;
+    }
     _initialSupplierId = _selectedSupplierId;
     _initialDate = _dateController.text;
     _initialNumber = _numberController.text;
@@ -364,7 +406,12 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
     _exchangeRateController.addListener(_onExchangeRateChanged);
     _declaredController.addListener(_onPreviewInputChanged);
     _discountController.addListener(_onPreviewInputChanged);
-    if (widget.scanReview == null && widget.repeatFrom == null) {
+    final scannedUsdMissingRate =
+        widget.scanReview != null &&
+        _currency == PurchaseCurrencies.usd &&
+        (extraction?.header['exchangeRate']?.trim().isEmpty ?? true);
+    if ((widget.scanReview == null && widget.repeatFrom == null) ||
+        scannedUsdMissingRate) {
       _loadLatestUsdExchangeRate();
     }
   }
@@ -1259,6 +1306,25 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
                         ],
                       ),
                     ),
+                    if (widget.scanReview != null &&
+                        widget.scanReview!.pages.isNotEmpty)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => showMemoryPhotoViewerDialog(
+                          context,
+                          pages: widget.scanReview!.pages,
+                          title: 'Factura escaneada',
+                        ),
+                        icon: const Icon(
+                          Icons.photo_library_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Ver foto'),
+                      ),
                     IconButton(
                       tooltip: 'Cerrar',
                       constraints: const BoxConstraints(
@@ -1571,32 +1637,84 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
                               return null;
                             },
                           ),
-                          if (!_isSaving &&
-                              _lines.isNotEmpty &&
-                              preview != null &&
-                              preview.calculatedCents > 0) ...[
-                            const SizedBox(height: 4),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
+                          Builder(
+                            builder: (context) {
+                              final rate = _parseExchangeRateScale4();
+                              int? usdTotalBsCents;
+                              if (widget.scanReview != null &&
+                                  _currency == PurchaseCurrencies.usd &&
+                                  _scannedUsdTotalCents != null &&
+                                  rate != null &&
+                                  rate > 0) {
+                                try {
+                                  usdTotalBsCents = ScaledDecimal.rescaleBigInt(
+                                    BigInt.from(_scannedUsdTotalCents!) *
+                                        BigInt.from(rate),
+                                    fromScale:
+                                        ScaledDecimal.centsScale +
+                                        ScaledDecimal.priceScale,
+                                    toScale: ScaledDecimal.centsScale,
+                                    maxValue: ScaledDecimal.maxCentsScale2,
+                                  );
+                                } on ArgumentError {
+                                  usdTotalBsCents = null;
+                                }
+                              }
+                              final showCalculated =
+                                  !_isSaving &&
+                                  _lines.isNotEmpty &&
+                                  preview != null &&
+                                  preview.calculatedCents > 0;
+                              final showUsdTotal =
+                                  !_isSaving && usdTotalBsCents != null;
+                              if (!showCalculated && !showUsdTotal) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  alignment: WrapAlignment.end,
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    if (showUsdTotal)
+                                      ActionChip(
+                                        materialTapTargetSize:
+                                            MaterialTapTargetSize.padded,
+                                        label: Text(
+                                          'Usar total USD × TC (Bs ${ScaledDecimal.format(usdTotalBsCents, scale: ScaledDecimal.centsScale)})',
+                                        ),
+                                        onPressed: () {
+                                          _declaredController.text =
+                                              ScaledDecimal.format(
+                                                usdTotalBsCents!,
+                                                scale: ScaledDecimal.centsScale,
+                                              );
+                                        },
+                                      ),
+                                    if (showCalculated)
+                                      TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(48, 48),
+                                        ),
+                                        onPressed: () {
+                                          _declaredController.text =
+                                              ScaledDecimal.format(
+                                                preview.calculatedCents,
+                                                scale: ScaledDecimal.centsScale,
+                                              );
+                                        },
+                                        icon: const Icon(
+                                          Icons.auto_fix_high_outlined,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Usar calculado'),
+                                      ),
+                                  ],
                                 ),
-                                onPressed: () {
-                                  _declaredController.text =
-                                      ScaledDecimal.format(
-                                        preview.calculatedCents,
-                                        scale: ScaledDecimal.centsScale,
-                                      );
-                                },
-                                icon: const Icon(
-                                  Icons.auto_fix_high_outlined,
-                                  size: 18,
-                                ),
-                                label: const Text('Usar calculado'),
-                              ),
-                            ),
-                          ],
+                              );
+                            },
+                          ),
                           const SizedBox(height: 12),
                           CollapsibleDetailsSection(
                             initiallyExpanded:
@@ -1683,6 +1801,75 @@ class _PurchaseFormSheetState extends ConsumerState<PurchaseFormSheet> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
+                        if (widget.scanReview != null && _lines.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                ),
+                                onPressed: _isSaving
+                                    ? null
+                                    : () {
+                                        setState(() {
+                                          _linesUserEdited = true;
+                                          _confirmedScanRouting = false;
+                                          for (
+                                            var i = 0;
+                                            i < _lines.length;
+                                            i++
+                                          ) {
+                                            _lines[i] = _lines[i].copyWith(
+                                              deliveryState:
+                                                  PurchaseDeliveryStates
+                                                      .recibido,
+                                            );
+                                          }
+                                        });
+                                        _syncDirtyState();
+                                      },
+                                icon: const Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Todos recibidos'),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                ),
+                                onPressed: _isSaving
+                                    ? null
+                                    : () {
+                                        setState(() {
+                                          _linesUserEdited = true;
+                                          _confirmedScanRouting = false;
+                                          for (
+                                            var i = 0;
+                                            i < _lines.length;
+                                            i++
+                                          ) {
+                                            _lines[i] = _lines[i].copyWith(
+                                              deliveryState:
+                                                  PurchaseDeliveryStates
+                                                      .porRecoger,
+                                            );
+                                          }
+                                        });
+                                        _syncDirtyState();
+                                      },
+                                icon: const Icon(
+                                  Icons.schedule_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Todos por recoger'),
+                              ),
+                            ],
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         if (_lines.isEmpty)
                           Container(

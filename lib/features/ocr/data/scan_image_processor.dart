@@ -44,7 +44,7 @@ final class ScanImageProcessor {
 
   static const maxSourceBytes = 20 * 1024 * 1024;
   static const maxOutputBytes = 1000000;
-  static const maxLongSide = 1600;
+  static const maxLongSide = 2048;
 
   Future<ProcessedScanImage> process(
     Uint8List source, {
@@ -116,7 +116,7 @@ image.Image _decode(Uint8List source) {
         info.height < 2 ||
         info.width > 8192 ||
         info.height > 8192 ||
-        info.width * info.height > 24000000) {
+        info.width * info.height > 64000000) {
       throw const FormatException('Invalid or unsupported scan dimensions.');
     }
     final frame = decoder.decodeFrame(0);

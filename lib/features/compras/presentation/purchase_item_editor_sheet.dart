@@ -6,6 +6,8 @@ import '../../../core/theme/app_semantic_colors.dart';
 import '../../../core/utils/scaled_decimal.dart';
 import '../../../core/widgets/dirty_form_guard.dart';
 import '../../../core/widgets/field_decimal_input.dart';
+import '../../catalogo/data/catalogo_providers.dart';
+import '../../ocr/data/product_alias_matcher.dart';
 import '../data/compras_repository.dart';
 import 'compras_providers.dart';
 import 'product_picker_sheet.dart';
@@ -18,6 +20,8 @@ class PurchaseItemDraftData {
     this.selectedProduct,
     this.readName,
     this.readNotes,
+    this.readSubtotalText,
+    this.ocrWarnings = const <String>[],
     this.saveAlias = false,
     this.quantityText = '',
     this.priceText = '',
@@ -32,6 +36,8 @@ class PurchaseItemDraftData {
   final Producto? selectedProduct;
   final String? readName;
   final String? readNotes;
+  final String? readSubtotalText;
+  final List<String> ocrWarnings;
   final bool saveAlias;
   final String quantityText;
   final String priceText;
@@ -47,6 +53,9 @@ class PurchaseItemDraftData {
     bool clearProduct = false,
     String? readName,
     String? readNotes,
+    String? readSubtotalText,
+    bool clearReadSubtotal = false,
+    List<String>? ocrWarnings,
     bool? saveAlias,
     String? quantityText,
     String? priceText,
@@ -64,6 +73,10 @@ class PurchaseItemDraftData {
           : (selectedProduct ?? this.selectedProduct),
       readName: readName ?? this.readName,
       readNotes: readNotes ?? this.readNotes,
+      readSubtotalText: clearReadSubtotal
+          ? null
+          : (readSubtotalText ?? this.readSubtotalText),
+      ocrWarnings: ocrWarnings ?? this.ocrWarnings,
       saveAlias: saveAlias ?? this.saveAlias,
       quantityText: quantityText ?? this.quantityText,
       priceText: priceText ?? this.priceText,
@@ -162,6 +175,7 @@ class _PurchaseItemEditorSheetState
   Producto? _selectedProduct;
   String? _readName;
   String? _readNotes;
+  String? _readSubtotalText;
   bool _saveAlias = false;
   late String _currency;
   late String _destination;
@@ -219,6 +233,7 @@ class _PurchaseItemEditorSheetState
     _selectedProduct = existing?.selectedProduct;
     _readName = existing?.readName;
     _readNotes = existing?.readNotes;
+    _readSubtotalText = existing?.readSubtotalText;
     _saveAlias = existing?.saveAlias ?? false;
     _currency = existing?.currency ?? widget.defaultCurrency;
     _destination = existing?.destination ?? PurchaseDestinations.campanaActual;
@@ -285,6 +300,35 @@ class _PurchaseItemEditorSheetState
     );
   }
 
+  Future<bool> _shouldPreEnableSaveAlias(Producto picked) async {
+    final rawRead = _readName?.trim();
+    if (rawRead == null || rawRead.isEmpty) return false;
+    final normRead = ProductAliasMatcher.normalize(rawRead);
+    if (normRead.isEmpty) return false;
+    if (normRead == ProductAliasMatcher.normalize(picked.nombreCanonico)) {
+      return false;
+    }
+    try {
+      final cached = ref.read(catalogoStreamProvider('')).value;
+      final entries =
+          cached ??
+          await ref
+              .read(catalogoRepositoryProvider)
+              .watchCatalogo(query: '')
+              .first;
+      for (final entry in entries) {
+        if (entry.producto.id != picked.id) continue;
+        final alreadyAliased = entry.aliases.any(
+          (alias) => ProductAliasMatcher.normalize(alias.alias) == normRead,
+        );
+        return !alreadyAliased;
+      }
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> _pickProduct() async {
     final picked = await showProductPickerSheet(
       context,
@@ -292,9 +336,14 @@ class _PurchaseItemEditorSheetState
       campaignId: widget.campaignId,
     );
     if (picked != null && mounted) {
+      final changedProduct = picked.id != _selectedProduct?.id;
+      final autoAlias = changedProduct
+          ? await _shouldPreEnableSaveAlias(picked)
+          : _saveAlias;
+      if (!mounted) return;
       setState(() {
         _selectedProduct = picked;
-        _saveAlias = false;
+        _saveAlias = autoAlias;
         _errorMessage = null;
         _infoMessage = null;
       });
@@ -334,6 +383,8 @@ class _PurchaseItemEditorSheetState
       selectedProduct: _selectedProduct,
       readName: _readName,
       readNotes: _readNotes,
+      readSubtotalText: _readSubtotalText,
+      ocrWarnings: const <String>[],
       saveAlias: _saveAlias,
       quantityText: _qtyController.text.trim(),
       priceText: _priceController.text.trim(),
@@ -384,6 +435,7 @@ class _PurchaseItemEditorSheetState
       _selectedProduct = null;
       _readName = null;
       _readNotes = null;
+      _readSubtotalText = null;
       _saveAlias = false;
       _qtyController.clear();
       _priceController.clear();
@@ -595,8 +647,10 @@ class _PurchaseItemEditorSheetState
                         if (product != null &&
                             _readName != null &&
                             _readName!.trim().isNotEmpty &&
-                            _readName!.trim().toLowerCase() !=
-                                product.nombreCanonico.trim().toLowerCase())
+                            ProductAliasMatcher.normalize(_readName!) !=
+                                ProductAliasMatcher.normalize(
+                                  product.nombreCanonico,
+                                ))
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
                             value: _saveAlias,

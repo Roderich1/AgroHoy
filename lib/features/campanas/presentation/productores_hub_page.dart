@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/platform/field_platform_bridge.dart';
 import '../../../core/utils/scaled_decimal.dart';
 import '../../../core/widgets/app_search_filter_bar.dart';
 import '../../../core/widgets/app_segmented_control.dart';
@@ -252,9 +253,9 @@ class _ProductoresHubPageState extends ConsumerState<ProductoresHubPage> {
             final isActive = productor.activo == 1;
             final theme = Theme.of(context);
             final colorScheme = theme.colorScheme;
-            final phoneText =
-                productor.telefono != null && productor.telefono!.isNotEmpty
-                ? 'Tel: ${productor.telefono}'
+            final rawPhone = productor.telefono?.trim() ?? '';
+            final phoneText = rawPhone.isNotEmpty
+                ? 'Tel: $rawPhone'
                 : 'Sin teléfono';
             return Card(
               clipBehavior: Clip.antiAlias,
@@ -262,78 +263,144 @@ class _ProductoresHubPageState extends ConsumerState<ProductoresHubPage> {
                 onTap: () => context.push('/productores/${productor.id}'),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SoftIconBox(
-                        icon: Icons.person_outline,
-                        color: isActive
-                            ? colorScheme.primary
-                            : colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
+                      Row(
+                        children: [
+                          SoftIconBox(
+                            icon: Icons.person_outline,
+                            color: isActive
+                                ? colorScheme.primary
+                                : colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      productor.nombre,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    if (!isActive)
+                                      StatusBadge(
+                                        label: 'Inactivo',
+                                        backgroundColor:
+                                            colorScheme.surfaceContainerHighest,
+                                        foregroundColor:
+                                            colorScheme.onSurfaceVariant,
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
                                 Text(
-                                  productor.nombre,
+                                  phoneText,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w600),
-                                ),
-                                if (!isActive)
-                                  StatusBadge(
-                                    label: 'Inactivo',
-                                    backgroundColor:
-                                        colorScheme.surfaceContainerHighest,
-                                    foregroundColor:
-                                        colorScheme.onSurfaceVariant,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
                                   ),
+                                ),
                               ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              phoneText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                          ),
+                          IconButton(
+                            tooltip: 'Editar productor',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
                             ),
-                          ],
-                        ),
+                            onPressed: () => showProductorFormSheet(
+                              context,
+                              existing: productor,
+                            ),
+                            icon: const Icon(Icons.edit_outlined),
+                          ),
+                          IconButton(
+                            tooltip: 'Eliminar productor',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: () => _deleteProductor(productor),
+                            icon: Icon(
+                              Icons.delete_outline,
+                              color: colorScheme.error,
+                            ),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: 'Editar productor',
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
+                      if (rawPhone.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                ),
+                                onPressed: () async {
+                                  final ok = await ref
+                                      .read(fieldPlatformBridgeProvider)
+                                      .dialPhone(rawPhone);
+                                  if (!ok && context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                      ..hideCurrentSnackBar()
+                                      ..showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'No se pudo abrir la aplicación en este teléfono.',
+                                          ),
+                                        ),
+                                      );
+                                  }
+                                },
+                                icon: const Icon(Icons.phone_outlined, size: 18),
+                                label: const Text('Llamar'),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                ),
+                                onPressed: () async {
+                                  final ok = await ref
+                                      .read(fieldPlatformBridgeProvider)
+                                      .openWhatsApp(rawPhone);
+                                  if (!ok && context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                      ..hideCurrentSnackBar()
+                                      ..showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'No se pudo abrir la aplicación en este teléfono.',
+                                          ),
+                                        ),
+                                      );
+                                  }
+                                },
+                                icon: const Icon(Icons.chat_outlined, size: 18),
+                                label: const Text('Abrir WhatsApp'),
+                              ),
+                            ],
+                          ),
                         ),
-                        onPressed: () => showProductorFormSheet(
-                          context,
-                          existing: productor,
-                        ),
-                        icon: const Icon(Icons.edit_outlined),
-                      ),
-                      IconButton(
-                        tooltip: 'Eliminar productor',
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
-                        ),
-                        onPressed: () => _deleteProductor(productor),
-                        icon: Icon(
-                          Icons.delete_outline,
-                          color: colorScheme.error,
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

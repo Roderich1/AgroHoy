@@ -6,6 +6,7 @@ import '../../../core/utils/scaled_decimal.dart';
 import '../../../core/widgets/database_error_mapper.dart';
 import '../../../core/widgets/field_date_chips.dart';
 import '../../../core/widgets/form_sheet_scaffold.dart';
+import '../../exportacion/presentation/exportacion_providers.dart';
 import '../data/third_party_payments_repository.dart';
 import '../domain/purchase_draft.dart';
 import 'compras_providers.dart';
@@ -372,6 +373,43 @@ class _ThirdPartyPaymentSheetState
               ? null
               : (value) => setState(() => _registerInCashLedger = value),
         ),
+        if (liveAccount.payments.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(48, 48),
+              ),
+              onPressed: () async {
+                try {
+                  final latestPayment = liveAccount.payments.last;
+                  final file = await ref
+                      .read(pdfExportServiceProvider)
+                      .exportThirdPartyPaymentReceiptPdfFile(
+                        account: liveAccount,
+                        payment: latestPayment,
+                      );
+                  await ref
+                      .read(fileShareServiceProvider)
+                      .shareFile(
+                        file.path,
+                        subject:
+                            'Recibo de abono · ${liveAccount.thirdPartyName}',
+                      );
+                } catch (error) {
+                  if (mounted) {
+                    setState(
+                      () => _errorMessage = mapDatabaseErrorMessage(error),
+                    );
+                  }
+                }
+              },
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+              label: const Text('Comprobante PDF'),
+            ),
+          ),
+        ],
       ],
     );
   }

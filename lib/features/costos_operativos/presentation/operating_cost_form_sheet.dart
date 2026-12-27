@@ -9,6 +9,7 @@ import '../../../core/widgets/field_date_chips.dart';
 import '../../../core/widgets/field_decimal_input.dart';
 import '../../../core/widgets/field_feedback.dart';
 import '../../../core/widgets/form_sheet_scaffold.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../apuntes/domain/field_note_models.dart';
 import '../../ocr/presentation/scan_queue_sheet.dart';
 import '../../ocr/presentation/scan_review_evidence.dart';
@@ -627,6 +628,23 @@ class _OperatingCostFormSheetState
       isSaving: _isSaving,
       child: FormSheetScaffold(
       title: 'Nuevo costo operativo',
+      headerAction:
+          widget.scanReview != null && widget.scanReview!.pages.isNotEmpty
+          ? TextButton.icon(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => showMemoryPhotoViewerDialog(
+                context,
+                pages: widget.scanReview!.pages,
+                title: 'Comprobante escaneado',
+              ),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: const Text('Ver foto'),
+            )
+          : null,
       formKey: _formKey,
       saveLabel: 'Guardar costo',
       isSaving: _isSaving,

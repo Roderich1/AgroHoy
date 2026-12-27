@@ -10,6 +10,7 @@ import '../../../core/widgets/field_date_chips.dart';
 import '../../../core/widgets/field_decimal_input.dart';
 import '../../../core/widgets/field_feedback.dart';
 import '../../../core/widgets/form_sheet_scaffold.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../apuntes/domain/field_note_models.dart';
 import '../../ocr/presentation/scan_queue_sheet.dart';
 import '../../ocr/presentation/scan_review_evidence.dart';
@@ -167,7 +168,12 @@ class _CashMovementFormSheetState extends ConsumerState<CashMovementFormSheet> {
     }
     final notePrefill = widget.fieldNotePrefill;
     if (notePrefill != null) {
-      _category = CashCategory.agriculturalExpense;
+      if (widget.initialCategory == null) {
+        _category = _inferCategoryForNotePrefill(
+          notePrefill.note,
+          hasPartner: _partnerId != null,
+        );
+      }
       _dateController.text = notePrefill.date;
       _descriptionController.text = notePrefill.note.length > 240
           ? notePrefill.note.substring(0, 240)
@@ -194,6 +200,38 @@ class _CashMovementFormSheetState extends ConsumerState<CashMovementFormSheet> {
     ]) {
       c.addListener(_syncDirtyState);
     }
+  }
+
+  CashCategory _inferCategoryForNotePrefill(
+    String note, {
+    required bool hasPartner,
+  }) {
+    final normalized = note.toLowerCase();
+    if (hasPartner) {
+      if (normalized.contains('aporte') ||
+          normalized.contains('deposito') ||
+          normalized.contains('depósito')) {
+        return CashCategory.partnerContribution;
+      }
+      if (normalized.contains('liquidacion') ||
+          normalized.contains('liquidación') ||
+          normalized.contains('pago final')) {
+        return CashCategory.partnerRepayment;
+      }
+      if (normalized.contains('anticipo') ||
+          normalized.contains('adelanto') ||
+          normalized.contains('retiro')) {
+        return CashCategory.partnerWithdrawalAdvance;
+      }
+      return CashCategory.partnerWithdrawalAdvance;
+    }
+    if (normalized.contains('prestamo') || normalized.contains('préstamo')) {
+      return CashCategory.thirdPartyLoan;
+    }
+    if (normalized.contains('industria') || normalized.contains('venta')) {
+      return CashCategory.industryPayment;
+    }
+    return CashCategory.agriculturalExpense;
   }
 
   void _prefillFromScan(
@@ -404,6 +442,23 @@ class _CashMovementFormSheetState extends ConsumerState<CashMovementFormSheet> {
       isSaving: _isSaving,
       child: FormSheetScaffold(
       title: 'Nuevo movimiento de caja',
+      headerAction:
+          widget.scanReview != null && widget.scanReview!.pages.isNotEmpty
+          ? TextButton.icon(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => showMemoryPhotoViewerDialog(
+                context,
+                pages: widget.scanReview!.pages,
+                title: 'Comprobante escaneado',
+              ),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: const Text('Ver foto'),
+            )
+          : null,
       formKey: _formKey,
       saveLabel: 'Guardar movimiento',
       isSaving: _isSaving,

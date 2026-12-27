@@ -65,15 +65,21 @@ final class ScanQueueRepository {
     'invalid_result',
     'invalid_response',
     'invalid_request',
+    'invalid_extraction',
     'unauthorized',
+    'authentication_required',
     'auth_required',
     'forbidden',
     'not_configured',
+    'network',
+    'unavailable',
     'server_error',
     'remote_error',
     'timeout',
     'rate_limited',
+    'request_too_large',
     'too_large',
+    'unexpected_status',
     'processing_failed',
   };
 
@@ -165,6 +171,46 @@ final class ScanQueueRepository {
             ..orderBy([(row) => OrderingTerm.asc(row.pageIndex)]))
           .get();
 
+  /// Loads page-0 JPEG thumbnails for [jobIds] in a single query.
+  Future<Map<String, Uint8List>> getFirstPageThumbnails(
+    Iterable<String> jobIds,
+  ) async {
+    final uniqueIds = jobIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (uniqueIds.isEmpty) {
+      return const <String, Uint8List>{};
+    }
+    final rows =
+        await (_db.select(_db.scanPages)..where(
+              (row) => row.pageIndex.equals(0) & row.jobId.isIn(uniqueIds),
+            ))
+            .get();
+    return <String, Uint8List>{
+      for (final row in rows) row.jobId: row.bytes,
+    };
+  }
+
+  /// Removes only `CONFIRMADO` jobs for [campaignId] (and [kind] when given),
+  /// cascading deletion of their `scan_pages` rows.
+  Future<int> purgeConfirmedHistory({
+    required String campaignId,
+    String? kind,
+  }) {
+    return (_db.delete(_db.scanJobs)..where((row) {
+          final base =
+              row.campaignId.equals(campaignId) &
+              row.state.equals(ScanJobStates.confirmed);
+          if (kind == null) {
+            return base;
+          }
+          return base & row.kind.equals(kind);
+        }))
+        .go();
+  }
+
   /// A single conditional UPDATE claims the oldest eligible job. An active
   /// lease prevents another foreground worker from starting a second upload.
   Future<ScanClaim?> claimNext() => _db.transaction(() async {
@@ -250,6 +296,24 @@ final class ScanQueueRepository {
       ),
       now,
     );
+  }
+
+  /// Clears backoff on `PENDIENTE_RED` jobs when connectivity returns so the
+  /// worker can retry immediately instead of waiting for `available_at`.
+  Future<int> releasePendingBackoff() {
+    final now = _now();
+    return (_db.update(_db.scanJobs)
+          ..where(
+            (row) =>
+                row.state.equals(ScanJobStates.pending) &
+                row.availableAt.isBiggerThanValue(now),
+          ))
+        .write(
+          ScanJobsCompanion(
+            availableAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
   }
 
   Future<bool> fail(ScanClaim claim, String code) {

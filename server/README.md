@@ -9,6 +9,7 @@ Inject these environment variables from your deployment's secret/config store:
   - `GEMINI_API_KEY`: upstream Gemini credential available only to this process (sent exclusively via `x-goog-api-key`, never in URLs or logs).
   - `OCR_GEMINI_MODEL`: optional (defaults to `gemini-2.5-flash`).
   - `OCR_GEMINI_THINKING_BUDGET`: optional non-negative integer controlling `generationConfig.thinkingConfig.thinkingBudget` (defaults to `0` on `gemini-2.5-*` models for lower latency, and is omitted by default on Gemini 3+ / other models such as `gemini-3.5-flash-lite`; set to `none` to force omitting `thinkingConfig`). Transient upstream `429`/`503` responses perform 1 short retry (`1200 ms`) before returning an error.
+  - `OCR_GEMINI_HIGH_PRECISION_BUDGET`: optional non-negative integer (default `1024`, or `none`) used on `gemini-2.5-*` models when the client sends `highPrecision: true` or during the single automatic rescue pass after a `422 invalid_extraction` on a fast (`thinkingBudget: 0`) read. Ignored when `thinkingConfig` is disabled (`null`).
 - **OpenAI (secondary):**
   - `OPENAI_API_KEY`: upstream credential available only to this process.
   - `OCR_OPENAI_MODEL`: a deployed model supporting both [image inputs](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
@@ -29,9 +30,11 @@ invalid tokens return `401`.
 
 `POST /v1/scan/extract` takes an authenticated JSON object with `kind` (`purchase`,
 `grain`, or `quick_expense`), ordered `pages` (objects containing a base64 JPEG in
-`jpeg`), and optional `hints` (plain object with any subset of `products`, `suppliers`,
+`jpeg`), optional `hints` (plain object with any subset of `products`, `suppliers`,
 or `producers`, each up to 120 non-empty strings of max 80 chars with no control
-characters; passed to the model only as untrusted handwriting-disambiguation context).
+characters; passed to the model only as untrusted handwriting-disambiguation context),
+and optional boolean `highPrecision` (uses `OCR_GEMINI_HIGH_PRECISION_BUDGET` on
+thinking-budget models).
 It accepts up to ten pages of 1 MiB each. Gemini requests use per-kind OpenAPI 3.0
 schemas and focused prompts to reduce latency and truncation; extractors then
 normalize model output (locale decimals, currency tokens, `> 512` char truncation,
@@ -71,14 +74,17 @@ date, amount, currency, party, plotHint, productHint, quantityHint, uncertain }`
 `Cache-Control: no-store`.
 
 `POST /v1/assistant/ask` accepts an authenticated JSON object with `question`
-(`1..500` chars, no forbidden control characters), read-only `snapshot` (non-empty
-plain object `<= 180 KiB` with pre-computed exact strings), and optional `history`
-(up to `4` turns of `{ role: 'user' | 'assistant', text: 1..600 chars }`). Total body
-limit is `256 KiB`. When `askAssistant` is not configured (e.g. OpenAI-only mode), it
-returns `501 { "error": "assistant_not_supported" }`. On Gemini it treats both the
-snapshot and user question as untrusted read-only data, uses OpenAPI 3.0 structured
-output, and returns `{ answer, highlights, followUps, dataSufficient }` with
-`Cache-Control: no-store`.
+(`1..800` chars, no forbidden control characters), read-only `snapshot` (non-empty
+plain object `<= 512 KiB` with pre-computed exact strings, base layer plus optional
+`details` blocks and `loadedScopes`/`availableScopes`), and optional `history`
+(up to `8` turns of `{ role: 'user' | 'assistant', text: 1..800 chars }`). Total body
+limit is `640 KiB`. When `askAssistant` is not configured (e.g. OpenAI-only mode), it
+returns `501 { "error": "assistant_not_supported" }`. On Gemini (`maxOutputTokens: 4096`)
+it treats both the snapshot and user question as untrusted read-only data, uses OpenAPI 3.0
+structured output, and returns `{ answer, highlights, followUps, dataSufficient }` (up to
+`4000` chars, `10` highlights of `200` chars, `4` followUps of `100` chars) with optional
+`requestScopes` (`0..4` unique values from the 9 allowed detail scopes, omitted when empty
+for backward compatibility) and `Cache-Control: no-store`.
 
 Only send authorized documents. The OCR gateway does not persist or log images or audio;
 it submits images to the configured upstream with `store:false`. That flag is

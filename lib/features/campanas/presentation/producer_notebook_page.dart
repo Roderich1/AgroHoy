@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
+import '../../../core/platform/field_platform_bridge.dart';
 import '../../../core/theme/app_semantic_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/scaled_decimal.dart';
@@ -289,6 +290,15 @@ class _ProducerNotebookPageState extends ConsumerState<ProducerNotebookPage> {
         producerId: widget.producerId,
       )),
     );
+    final allProducers =
+        ref.watch(productoresStreamProvider('')).value ?? const <Productor>[];
+    final producerPhone =
+        allProducers
+            .where((p) => p.id == widget.producerId)
+            .firstOrNull
+            ?.telefono
+            ?.trim() ??
+        '';
 
     return Scaffold(
       appBar: AppBar(
@@ -373,6 +383,67 @@ class _ProducerNotebookPageState extends ConsumerState<ProducerNotebookPage> {
                                 ),
                               ],
                             ),
+                            if (producerPhone.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                    ),
+                                    onPressed: () async {
+                                      final ok = await ref
+                                          .read(fieldPlatformBridgeProvider)
+                                          .dialPhone(producerPhone);
+                                      if (!ok && context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                          ..hideCurrentSnackBar()
+                                          ..showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'No se pudo abrir la aplicación en este teléfono.',
+                                              ),
+                                            ),
+                                          );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.phone_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Llamar'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                    ),
+                                    onPressed: () async {
+                                      final ok = await ref
+                                          .read(fieldPlatformBridgeProvider)
+                                          .openWhatsApp(producerPhone);
+                                      if (!ok && context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                          ..hideCurrentSnackBar()
+                                          ..showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'No se pudo abrir la aplicación en este teléfono.',
+                                              ),
+                                            ),
+                                          );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.chat_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Abrir WhatsApp'),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 16),
                             Text(
                               'Saldo neto hoy',

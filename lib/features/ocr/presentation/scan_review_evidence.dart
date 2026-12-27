@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_semantic_colors.dart';
+import '../domain/scan_extraction.dart';
 import 'scan_queue_sheet.dart';
 
 /// Only uncertain or arithmetically inconsistent fields receive a warning color.
@@ -29,6 +30,51 @@ class ScanReviewEvidence extends StatelessWidget {
     'liquidWeight': 'Peso líquido',
     'producer': 'Productor',
   };
+
+  static const _uncertainLineLabels = {
+    'label': 'Producto incierto',
+    'quantity': 'Cantidad incierta',
+    'unitPrice': 'Precio incierto',
+    'subtotal': 'Subtotal incierto',
+    'currency': 'Moneda incierta',
+    'notes': 'Notas inciertas',
+    'guide': 'Guía incierta',
+    'plate': 'Placa incierta',
+    'netWeight': 'Peso neto incierto',
+    'discountWeight': 'Descuento incierto',
+    'liquidWeight': 'Peso líquido incierto',
+    'producer': 'Productor incierto',
+  };
+
+  /// Returns deduplicated Spanish warning messages for one extracted line,
+  /// combining uncertain fields and arithmetic audit flags for `lines.$lineIndex.*`.
+  static List<String> lineWarnings(ScanExtraction extraction, int lineIndex) {
+    final prefix = 'lines.$lineIndex.';
+    final warnings = <String>[];
+    final seen = <String>{};
+    final arithmetic = extraction.audit();
+
+    for (final entry in arithmetic.entries) {
+      if (!entry.key.startsWith(prefix)) continue;
+      final field = entry.key.substring(prefix.length);
+      final label = _labels[field] ?? field;
+      final message = '$label: ${entry.value}';
+      if (seen.add(message)) {
+        warnings.add(message);
+      }
+    }
+
+    for (final path in extraction.uncertain) {
+      if (!path.startsWith(prefix) || arithmetic.containsKey(path)) continue;
+      final field = path.substring(prefix.length);
+      final label = _uncertainLineLabels[field] ?? '${_labels[field] ?? field} incierto';
+      if (seen.add(label)) {
+        warnings.add(label);
+      }
+    }
+
+    return List<String>.unmodifiable(warnings);
+  }
 
   @override
   Widget build(BuildContext context) {

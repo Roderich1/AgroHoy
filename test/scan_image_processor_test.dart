@@ -12,10 +12,10 @@ void main() {
   test(
     'keeps the 4:3 aspect and compresses with a stable source hash',
     () async {
-      final source = image.encodePng(image.Image(width: 2000, height: 1500));
+      final source = image.encodePng(image.Image(width: 2600, height: 1950));
       final first = await processor.process(source);
       final second = await processor.process(source);
-      expect((first.width, first.height), (1600, 1200));
+      expect((first.width, first.height), (2048, 1536));
       expect(first.bytes.length, lessThanOrEqualTo(1000000));
       expect(image.decodeJpg(first.bytes), isNotNull);
       expect(first.sha256Hex, sha256.convert(source).toString());

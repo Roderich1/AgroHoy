@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/platform/field_platform_bridge.dart';
 import '../../../core/widgets/confirm_delete_dialog.dart';
 import '../../../core/widgets/database_error_mapper.dart';
 import '../../../core/widgets/empty_state_view.dart';
@@ -153,50 +154,132 @@ class SupplierManagementSheet extends ConsumerWidget {
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final supplier = suppliers[index];
-                      final phone = supplier.telefono?.trim();
+                      final phone = supplier.telefono?.trim() ?? '';
                       return Card(
                         clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          onTap: () => showSupplierFormSheet(
-                            context,
-                            existing: supplier,
-                          ),
-                          leading: CircleAvatar(
-                            backgroundColor: colorScheme.secondaryContainer,
-                            foregroundColor: colorScheme.onSecondaryContainer,
-                            child: const Icon(Icons.storefront_outlined),
-                          ),
-                          title: Text(
-                            supplier.nombre,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ListTile(
+                              onTap: () => showSupplierFormSheet(
+                                context,
+                                existing: supplier,
+                              ),
+                              leading: CircleAvatar(
+                                backgroundColor: colorScheme.secondaryContainer,
+                                foregroundColor:
+                                    colorScheme.onSecondaryContainer,
+                                child: const Icon(Icons.storefront_outlined),
+                              ),
+                              title: Text(
+                                supplier.nombre,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: phone.isNotEmpty
+                                  ? Text('Tel: $phone')
+                                  : const Text('Sin teléfono'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Editar proveedor',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 48,
+                                      minHeight: 48,
+                                    ),
+                                    onPressed: () => showSupplierFormSheet(
+                                      context,
+                                      existing: supplier,
+                                    ),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Eliminar proveedor',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 48,
+                                      minHeight: 48,
+                                    ),
+                                    onPressed: () =>
+                                        _deleteSupplier(context, ref, supplier),
+                                    icon: Icon(
+                                      Icons.delete_outline,
+                                      color: colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          subtitle: phone != null && phone.isNotEmpty
-                              ? Text('Tel: $phone')
-                              : const Text('Sin teléfono'),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Editar proveedor',
-                                onPressed: () => showSupplierFormSheet(
-                                  context,
-                                  existing: supplier,
+                            if (phone.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  0,
+                                  14,
+                                  10,
                                 ),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: 'Eliminar proveedor',
-                                onPressed: () =>
-                                    _deleteSupplier(context, ref, supplier),
-                                icon: Icon(
-                                  Icons.delete_outline,
-                                  color: colorScheme.error,
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      onPressed: () async {
+                                        final ok = await ref
+                                            .read(fieldPlatformBridgeProvider)
+                                            .dialPhone(phone);
+                                        if (!ok && context.mounted) {
+                                          ScaffoldMessenger.of(context)
+                                            ..hideCurrentSnackBar()
+                                            ..showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'No se pudo abrir la aplicación en este teléfono.',
+                                                ),
+                                              ),
+                                            );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.phone_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Llamar'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      onPressed: () async {
+                                        final ok = await ref
+                                            .read(fieldPlatformBridgeProvider)
+                                            .openWhatsApp(phone);
+                                        if (!ok && context.mounted) {
+                                          ScaffoldMessenger.of(context)
+                                            ..hideCurrentSnackBar()
+                                            ..showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'No se pudo abrir la aplicación en este teléfono.',
+                                                ),
+                                              ),
+                                            );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.chat_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Abrir WhatsApp'),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
                       );
                     },

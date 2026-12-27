@@ -9,6 +9,7 @@ class FormSheetScaffold extends StatelessWidget {
     required this.children,
     required this.onSave,
     this.onCancel,
+    this.headerAction,
     this.saveLabel = 'Guardar',
     this.isSaving = false,
     this.errorMessage,
@@ -19,6 +20,7 @@ class FormSheetScaffold extends StatelessWidget {
   final List<Widget> children;
   final VoidCallback onSave;
   final VoidCallback? onCancel;
+  final Widget? headerAction;
   final String saveLabel;
   final bool isSaving;
   final String? errorMessage;
@@ -49,8 +51,13 @@ class FormSheetScaffold extends StatelessWidget {
                         ),
                       ),
                     ),
+                    ?headerAction,
                     IconButton(
                       tooltip: 'Cerrar',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
                       onPressed: isSaving
                           ? null
                           : (onCancel ?? () => Navigator.of(context).pop()),

@@ -496,7 +496,10 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Escanear gasto rápido'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Listo para revisar').first);
+          final reviewBadge = find.text('Listo para revisar').first;
+          await tester.ensureVisible(reviewBadge);
+          await tester.pumpAndSettle();
+          await tester.tap(reviewBadge);
           await tester.pumpAndSettle();
 
           expect(find.byType(ScanReviewEvidence), findsOneWidget);
@@ -532,7 +535,10 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Escanear gasto rápido'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Listo para revisar').first);
+          final cashReviewBadge = find.text('Listo para revisar').first;
+          await tester.ensureVisible(cashReviewBadge);
+          await tester.pumpAndSettle();
+          await tester.tap(cashReviewBadge);
           await tester.pumpAndSettle();
 
           await tester.tap(

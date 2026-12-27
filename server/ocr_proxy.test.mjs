@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import {
+  assistantDetailScopes,
   createGeminiAssistant,
   createGeminiExtractor,
   createGeminiVoiceExtractor,
@@ -705,16 +706,22 @@ test('createGeminiAssistant sends snapshot/history/question, thinkingConfig, Ope
                         'P2',
                         'P3',
                         'P4',
-                        'P5_should_be_dropped',
+                        'P5',
+                        'P6',
+                        'P7',
+                        'P8',
+                        'P9_should_be_dropped',
                       ],
                       followUps: [
                         '¿Qué falta cargar?',
                         '¿Qué falta cargar?',
                         'Ver stock',
                         'Ver márgenes',
+                        'Ver compras',
                         'Drop me',
                       ],
                       dataSufficient: true,
+                      requestScopes: [],
                     }),
                   },
                 ],
@@ -754,9 +761,15 @@ test('createGeminiAssistant sends snapshot/history/question, thinkingConfig, Ope
   assert.match(partsText, /Bs 1250\.00/);
   assert.match(partsText, /Hola, ¿qué consultamos\?/);
   assert.equal(answer.answer, 'La caja disponible es Bs 1250.00.');
-  assert.equal(answer.highlights.length, 6);
-  assert.equal(answer.followUps.length, 3);
+  assert.equal(answer.highlights.length, 10);
+  assert.equal(answer.followUps.length, 4);
   assert.equal(answer.dataSufficient, true);
+  assert.equal(Object.hasOwn(answer, 'requestScopes'), false);
+  assert.equal(body.generationConfig.maxOutputTokens, 4096);
+  assert.deepEqual(
+    body.generationConfig.responseSchema.properties.requestScopes.items.enum,
+    assistantDetailScopes,
+  );
 });
 
 test('POST /v1/assistant/ask enforces auth, 501, 400, 413, and 200 with health assistant flag', async (t) => {
@@ -918,4 +931,166 @@ test('omits thinkingConfig by default on non-2.5 Gemini models across all endpoi
     { hasThinkingConfig: false, thinkingConfig: undefined },
     { hasThinkingConfig: true, thinkingConfig: { thinkingBudget: 0 } },
   ]);
+});
+
+test('assistant supports requestScopes protocol, expanded 512 KiB snapshot, 8 history turns, and rejects invalid scopes', async (t) => {
+  const askWithScopes = createGeminiAssistant({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    fetcher: async () => new Response(JSON.stringify({
+      candidates: [{
+        finishReason: 'STOP',
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              answer: 'Necesito revisar las guías y placas de ventas.',
+              highlights: [],
+              followUps: [],
+              dataSufficient: false,
+              requestScopes: [
+                'grain_sales_full',
+                'grain_sales_full',
+                'invalid_scope',
+                'purchases_full',
+              ],
+            }),
+          }],
+        },
+      }],
+    }), { status: 200 }),
+  });
+
+  const scopedAnswer = await askWithScopes(
+    '¿Qué camión trajo la guía G-01?',
+    { loadedScopes: [], availableScopes: assistantDetailScopes },
+  );
+  assert.equal(scopedAnswer.dataSufficient, false);
+  assert.deepEqual(scopedAnswer.requestScopes, ['grain_sales_full', 'purchases_full']);
+
+  let seenHistoryCount = 0;
+  let seenQuestionLen = 0;
+  let returnBadScope = false;
+  const base = await listen(t, {
+    provider: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    extract: async () => fixture,
+    askAssistant: async (question, _snapshot, opts) => {
+      seenQuestionLen = question.length;
+      seenHistoryCount = opts.history.length;
+      if (returnBadScope) {
+        return {
+          answer: 'Bad scope',
+          highlights: [],
+          followUps: [],
+          dataSufficient: false,
+          requestScopes: ['not_a_real_scope'],
+        };
+      }
+      return {
+        answer: 'Respuesta sobre snapshot grande.',
+        highlights: ['OK'],
+        followUps: [],
+        dataSufficient: true,
+        requestScopes: ['warehouse_kardex'],
+      };
+    },
+  });
+
+  const bigSnapshot = { blob: 'x'.repeat(220 * 1024), loadedScopes: [] };
+  const question800 = 'Q'.repeat(800);
+  const history8 = Array.from({ length: 8 }, (_, idx) => ({
+    role: idx % 2 === 0 ? 'user' : 'assistant',
+    text: `Turno ${idx + 1}`,
+  }));
+  const resOk = await send(base, {
+    path: '/v1/assistant/ask',
+    payload: { question: question800, snapshot: bigSnapshot, history: history8 },
+  });
+  assert.equal(resOk.status, 200);
+  assert.equal(seenQuestionLen, 800);
+  assert.equal(seenHistoryCount, 8);
+  assert.deepEqual((await resOk.json()).requestScopes, ['warehouse_kardex']);
+
+  returnBadScope = true;
+  const resBadScope = await send(base, {
+    path: '/v1/assistant/ask',
+    payload: { question: 'Prueba', snapshot: { a: 1 } },
+  });
+  assert.equal(resBadScope.status, 422);
+  assert.deepEqual(await resBadScope.json(), { error: 'invalid_extraction' });
+});
+
+test('supports highPrecision flag on /v1/scan/extract and automatic 422 rescue on gemini-2.5 models', async (t) => {
+  let seenHighPrecision;
+  const base = await listen(t, {
+    extract: async (_kind, _pages, opts) => {
+      seenHighPrecision = opts.highPrecision;
+      return fixture;
+    },
+  });
+
+  const ok = await send(base, {
+    payload: { kind: 'purchase', pages: [{ jpeg }], highPrecision: true },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(seenHighPrecision, true);
+
+  for (const bad of ['yes', 1, null]) {
+    const res = await send(base, {
+      payload: { kind: 'purchase', pages: [{ jpeg }], highPrecision: bad },
+    });
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { error: 'invalid_request' });
+  }
+
+  const budgets25 = [];
+  const extract25 = createGeminiExtractor({
+    apiKey,
+    model: 'gemini-2.5-flash',
+    fetcher: async (_url, req) => {
+      const body = JSON.parse(req.body);
+      budgets25.push(body.generationConfig.thinkingConfig?.thinkingBudget);
+      return new Response(JSON.stringify({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }],
+      }), { status: 200 });
+    },
+  });
+  await extract25('purchase', [jpeg], { highPrecision: true });
+  assert.deepEqual(budgets25, [1024]);
+
+  const hasConfig35 = [];
+  const extract35 = createGeminiExtractor({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    fetcher: async (_url, req) => {
+      const body = JSON.parse(req.body);
+      hasConfig35.push(Object.hasOwn(body.generationConfig, 'thinkingConfig'));
+      return new Response(JSON.stringify({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }],
+      }), { status: 200 });
+    },
+  });
+  await extract35('purchase', [jpeg], { highPrecision: true });
+  assert.deepEqual(hasConfig35, [false]);
+
+  const rescueBudgets = [];
+  const rescueExtractor = createGeminiExtractor({
+    apiKey,
+    model: 'gemini-2.5-flash',
+    fetcher: async (_url, req) => {
+      const body = JSON.parse(req.body);
+      rescueBudgets.push(body.generationConfig.thinkingConfig?.thinkingBudget);
+      if (rescueBudgets.length === 1) {
+        return new Response(JSON.stringify({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{broken' }] } }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(fixture) }] } }],
+      }), { status: 200 });
+    },
+  });
+  const rescued = await rescueExtractor('purchase', [jpeg]);
+  assert.deepEqual(rescueBudgets, [0, 1024]);
+  assert.deepEqual(rescued, fixture);
 });

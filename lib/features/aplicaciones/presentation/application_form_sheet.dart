@@ -32,6 +32,8 @@ Future<String?> showApplicationForm(
   String? initialStageName,
   String? initialDate,
   String? initialNotes,
+  Producto? initialProduct,
+  String? initialQuantityText,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final rootNav =
@@ -49,6 +51,8 @@ Future<String?> showApplicationForm(
       initialStageName: initialStageName,
       initialDate: initialDate,
       initialNotes: initialNotes,
+      initialProduct: initialProduct,
+      initialQuantityText: initialQuantityText,
     ),
   );
   if (createdId != null && messenger != null && messenger.mounted) {
@@ -85,6 +89,8 @@ class ApplicationFormSheet extends ConsumerStatefulWidget {
     this.initialStageName,
     this.initialDate,
     this.initialNotes,
+    this.initialProduct,
+    this.initialQuantityText,
   });
 
   final String campaignId;
@@ -94,6 +100,8 @@ class ApplicationFormSheet extends ConsumerStatefulWidget {
   final String? initialStageName;
   final String? initialDate;
   final String? initialNotes;
+  final Producto? initialProduct;
+  final String? initialQuantityText;
 
   @override
   ConsumerState<ApplicationFormSheet> createState() =>
@@ -148,7 +156,15 @@ class _ApplicationFormSheetState extends ConsumerState<ApplicationFormSheet> {
   late final String _initialNotes;
   late final String? _initialPlotId;
   late final String? _initialStageId;
+  late final String _initialLinesSignature;
   bool _lastKnownDirty = false;
+
+  String _computeLinesSignature() => _lines
+      .map(
+        (l) =>
+            '${l.product.id}:${l.draft.mode}:${l.draft.value}:${l.draft.notes ?? ''}',
+      )
+      .join('|');
 
   bool get _isDirty =>
       _selectedPlotId != _initialPlotId ||
@@ -156,7 +172,7 @@ class _ApplicationFormSheetState extends ConsumerState<ApplicationFormSheet> {
       _areaController.text.isNotEmpty ||
       _dateController.text != _initialDate ||
       _notesController.text != _initialNotes ||
-      _lines.isNotEmpty;
+      _computeLinesSignature() != _initialLinesSignature;
 
   void _syncDirtyState() {
     final current = _isDirty;
@@ -191,10 +207,31 @@ class _ApplicationFormSheetState extends ConsumerState<ApplicationFormSheet> {
     if (widget.initialStageId != null) {
       _selectedStageId = widget.initialStageId;
     }
+    final initialProduct = widget.initialProduct;
+    if (initialProduct != null) {
+      final parsedQuantity = ScaledDecimal.tryParseLocale(
+        widget.initialQuantityText ?? '',
+        scale: ScaledDecimal.quantityScale,
+        minValue: 1,
+        maxValue: ScaledDecimal.maxQuantityScale4,
+      );
+      _lines.add(
+        _CompactAppDraftLine(
+          product: initialProduct,
+          draft: ApplicationItemDraft(
+            productId: initialProduct.id,
+            value: parsedQuantity ?? 10000,
+            mode: ApplicationCalculationModes.cantidadFija,
+            notes: parsedQuantity == null ? 'Revisar cantidad' : null,
+          ),
+        ),
+      );
+    }
     _initialDate = _dateController.text;
     _initialNotes = _notesController.text;
     _initialPlotId = _selectedPlotId;
     _initialStageId = _selectedStageId;
+    _initialLinesSignature = _computeLinesSignature();
     _notesController.addListener(_syncDirtyState);
     _areaController.addListener(_onPreviewRelevantInputChanged);
     _dateController.addListener(_onPreviewRelevantInputChanged);

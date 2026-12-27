@@ -24,6 +24,7 @@ class SaleTripDraftData {
     this.auditedKgText = '',
     this.priceOverrideText = '',
     this.notesText = '',
+    this.ocrWarnings = const <String>[],
   });
 
   final bool isAdjustment;
@@ -36,6 +37,7 @@ class SaleTripDraftData {
   final String auditedKgText;
   final String priceOverrideText;
   final String notesText;
+  final List<String> ocrWarnings;
 
   SaleTripDraftData copyWith({
     bool? isAdjustment,
@@ -48,6 +50,7 @@ class SaleTripDraftData {
     String? auditedKgText,
     String? priceOverrideText,
     String? notesText,
+    List<String>? ocrWarnings,
   }) {
     return SaleTripDraftData(
       isAdjustment: isAdjustment ?? this.isAdjustment,
@@ -60,6 +63,7 @@ class SaleTripDraftData {
       auditedKgText: auditedKgText ?? this.auditedKgText,
       priceOverrideText: priceOverrideText ?? this.priceOverrideText,
       notesText: notesText ?? this.notesText,
+      ocrWarnings: ocrWarnings ?? this.ocrWarnings,
     );
   }
 }
@@ -359,6 +363,7 @@ class _SaleTripEditorSheetState extends State<SaleTripEditorSheet> {
       auditedKgText: _isAdjustment ? '' : _auditedKgController.text.trim(),
       priceOverrideText: _priceOverrideController.text.trim(),
       notesText: _notesController.text.trim(),
+      ocrWarnings: const <String>[],
     );
   }
 

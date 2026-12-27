@@ -12,6 +12,7 @@ import '../../../core/widgets/paginated_list_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../campanas/data/campanas_providers.dart';
 import '../../campanas/domain/campana_models.dart';
+import '../../exportacion/presentation/exportacion_providers.dart';
 import '../../ocr/presentation/scan_queue_sheet.dart';
 import '../data/compras_repository.dart';
 import '../domain/third_party_payment_models.dart';
@@ -1467,17 +1468,55 @@ class _TercerosPorCobrarTab extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       for (final payment in account.payments)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Text(
-                            payment.observaciones != null &&
-                                    payment.observaciones!.trim().isNotEmpty
-                                ? '${payment.fechaAbono} • Bs ${formatMoneyBs(payment.montoBs)} • ${payment.observaciones!.trim()}'
-                                : '${payment.fechaAbono} • Bs ${formatMoneyBs(payment.montoBs)}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                payment.observaciones != null &&
+                                        payment.observaciones!.trim().isNotEmpty
+                                    ? '${payment.fechaAbono} • Bs ${formatMoneyBs(payment.montoBs)} • ${payment.observaciones!.trim()}'
+                                    : '${payment.fechaAbono} • Bs ${formatMoneyBs(payment.montoBs)}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
                             ),
-                          ),
+                            IconButton(
+                              tooltip: 'Comprobante PDF',
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              onPressed: () async {
+                                try {
+                                  final file = await ref
+                                      .read(pdfExportServiceProvider)
+                                      .exportThirdPartyPaymentReceiptPdfFile(
+                                        account: account,
+                                        payment: payment,
+                                      );
+                                  await ref
+                                      .read(fileShareServiceProvider)
+                                      .shareFile(
+                                        file.path,
+                                        subject:
+                                            'Recibo de abono · ${account.thirdPartyName}',
+                                      );
+                                } catch (error) {
+                                  if (context.mounted) {
+                                    showErrorSnackBar(
+                                      context,
+                                      mapDatabaseErrorMessage(error),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.picture_as_pdf_outlined,
+                                size: 20,
+                              ),
+                            ),
+                          ],
                         ),
                     ],
                     if (!isClosed && account.canRegisterPayment) ...[

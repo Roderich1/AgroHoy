@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
+import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
+import '../../../core/platform/field_platform_bridge.dart';
 import '../data/http_invoice_scanner_service.dart';
 import '../data/ocr_settings_store.dart';
 import '../data/scan_image_processor.dart';
@@ -197,6 +201,45 @@ Future<void> persistOcrConnection(
   }
 }
 
+/// Hostnames for which the user has explicitly authorized sending OCR pages,
+/// persisted locally in `<supportDir>/ocr_config.json`.
+final ocrConsentedHostsProvider =
+    NotifierProvider<OcrConsentedHosts, Set<String>>(OcrConsentedHosts.new);
+
+final class OcrConsentedHosts extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    _hydrate();
+    return const <String>{};
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref.read(ocrSettingsStoreProvider).load();
+      if (!ref.mounted || saved.consentedHosts.isEmpty) return;
+      state = Set<String>.unmodifiable({...state, ...saved.consentedHosts});
+    } catch (_) {
+      // Keep current in-memory set when storage is unavailable.
+    }
+  }
+
+  void addHost(String host) {
+    final normalized = host.trim().toLowerCase();
+    if (normalized.isEmpty || state.contains(normalized)) return;
+    state = Set<String>.unmodifiable({...state, normalized});
+  }
+}
+
+/// Remembers upload authorization for [host] in memory and best-effort on disk.
+Future<void> rememberOcrHostConsent(WidgetRef ref, String host) async {
+  ref.read(ocrConsentedHostsProvider.notifier).addHost(host);
+  try {
+    await ref.read(ocrSettingsStoreProvider).markHostConsented(host);
+  } catch (_) {
+    // Keep session authorization active even if private disk write fails.
+  }
+}
+
 /// Ends the active OCR session and clears any persisted local token.
 Future<void> clearOcrConnection(WidgetRef ref) async {
   ref.read(ocrRememberTokenProvider.notifier).setRemember(false);
@@ -208,10 +251,208 @@ Future<void> clearOcrConnection(WidgetRef ref) async {
   }
 }
 
+/// Builds bounded campaign vocabulary hints from local SQLite tables to send
+/// alongside OCR extraction requests.
+Future<ScanExtractionHints?> buildCampaignOcrHints(
+  AppDatabase db, {
+  required String campaignId,
+  required String kind,
+}) async {
+  final products = <String>[];
+  final suppliers = <String>[];
+  final producers = <String>[];
+
+  if (kind == 'purchase') {
+    final recentRows = await db
+        .customSelect(
+          '''
+          SELECT producto_id
+          FROM movimientos_kardex
+          WHERE campana_id = ?
+          ORDER BY fecha_movimiento DESC, updated_at DESC
+          ''',
+          variables: [Variable.withString(campaignId)],
+        )
+        .get();
+    final recentOrder = <String>[];
+    final recentSeen = <String>{};
+    for (final row in recentRows) {
+      final id = row.read<String>('producto_id');
+      if (recentSeen.add(id)) {
+        recentOrder.add(id);
+      }
+    }
+
+    final productRows = await db
+        .customSelect(
+          '''
+          SELECT id, nombre_canonico
+          FROM productos
+          WHERE activo = 1
+          ORDER BY nombre_canonico ASC
+          ''',
+        )
+        .get();
+    final aliasRows = await db
+        .customSelect(
+          '''
+          SELECT pa.producto_id, pa.alias
+          FROM producto_alias pa
+          INNER JOIN productos p ON p.id = pa.producto_id
+          WHERE p.activo = 1
+          ORDER BY pa.alias ASC
+          ''',
+        )
+        .get();
+
+    final canonicalById = <String, String>{};
+    final orderedIds = <String>[];
+    for (final row in productRows) {
+      final id = row.read<String>('id');
+      canonicalById[id] = row.read<String>('nombre_canonico');
+      orderedIds.add(id);
+    }
+
+    final aliasesById = <String, List<String>>{};
+    for (final row in aliasRows) {
+      final id = row.read<String>('producto_id');
+      aliasesById.putIfAbsent(id, () => <String>[]).add(row.read<String>('alias'));
+    }
+
+    final emitted = <String>{};
+    void appendProduct(String id) {
+      if (!emitted.add(id)) return;
+      final canonical = canonicalById[id];
+      if (canonical == null) return;
+      products.add(canonical);
+      final aliases = aliasesById[id];
+      if (aliases != null) {
+        products.addAll(aliases);
+      }
+    }
+
+    for (final id in recentOrder) {
+      appendProduct(id);
+    }
+    for (final id in orderedIds) {
+      appendProduct(id);
+    }
+
+    final supplierRows = await db
+        .customSelect(
+          '''
+          SELECT nombre
+          FROM proveedores
+          ORDER BY nombre ASC
+          ''',
+        )
+        .get();
+    for (final row in supplierRows) {
+      suppliers.add(row.read<String>('nombre'));
+    }
+  } else if (kind == 'grain') {
+    final plotRows = await db
+        .customSelect(
+          '''
+          SELECT p.nombre AS producer_name, cl.nombre_lote AS plot_name
+          FROM campana_lotes cl
+          INNER JOIN productores p ON p.id = cl.productor_id
+          WHERE cl.campana_id = ?
+          ORDER BY p.nombre ASC, cl.nombre_lote ASC
+          ''',
+          variables: [Variable.withString(campaignId)],
+        )
+        .get();
+    for (final row in plotRows) {
+      final producerName = row.read<String>('producer_name').trim();
+      final plotName = row.read<String>('plot_name').trim();
+      if (producerName.isNotEmpty) {
+        producers.add(producerName);
+      }
+      if (producerName.isNotEmpty &&
+          plotName.isNotEmpty &&
+          plotName.toLowerCase() != producerName.toLowerCase()) {
+        producers.add('$producerName - $plotName');
+      }
+    }
+  } else if (kind == 'quick_expense') {
+    final supplierRows = await db
+        .customSelect(
+          '''
+          SELECT nombre
+          FROM proveedores
+          ORDER BY nombre ASC
+          ''',
+        )
+        .get();
+    for (final row in supplierRows) {
+      suppliers.add(row.read<String>('nombre'));
+    }
+    final producerRows = await db
+        .customSelect(
+          '''
+          SELECT DISTINCT p.nombre AS producer_name
+          FROM campana_lotes cl
+          INNER JOIN productores p ON p.id = cl.productor_id
+          WHERE cl.campana_id = ?
+          ORDER BY p.nombre ASC
+          ''',
+          variables: [Variable.withString(campaignId)],
+        )
+        .get();
+    for (final row in producerRows) {
+      producers.add(row.read<String>('producer_name'));
+    }
+  }
+
+  final hints = ScanExtractionHints(
+    products: products,
+    suppliers: suppliers,
+    producers: producers,
+  );
+  return hints.isEmpty ? null : hints;
+}
+
+/// Optional injected HTTP client for OCR gateway calls (used in tests).
+final scanHttpClientProvider = Provider<http.Client?>((ref) => null);
+
+/// Launches the native ML Kit document scanner (injectable in tests).
+final documentScannerProvider =
+    Provider<Future<List<String>> Function({int maxPages})>((ref) {
+      final bridge = ref.watch(fieldPlatformBridgeProvider);
+      return ({int maxPages = ScanQueueRepository.maxPages}) =>
+          bridge.scanDocument(maxPages: maxPages);
+    });
+
+/// In-memory set of OCR job IDs explicitly marked for high-precision mode.
+final highPrecisionScanJobsProvider =
+    NotifierProvider<HighPrecisionScanJobs, Set<String>>(
+      HighPrecisionScanJobs.new,
+    );
+
+final class HighPrecisionScanJobs extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const <String>{};
+
+  void mark(String jobId) {
+    if (jobId.trim().isEmpty || state.contains(jobId)) return;
+    state = Set<String>.unmodifiable({...state, jobId});
+  }
+
+  void clear(String jobId) {
+    if (!state.contains(jobId)) return;
+    final next = {...state}..remove(jobId);
+    state = Set<String>.unmodifiable(next);
+  }
+}
+
 final scanRuntimeProvider = Provider<ScanQueueProcessor?>((ref) {
   final origin = ref.watch(scanOriginProvider);
   final token = ref.watch(scanSessionProvider);
   if (origin == null || token == null) return null;
+  final db = ref.watch(appDatabaseProvider);
+  final bridge = ref.watch(fieldPlatformBridgeProvider);
+  final injectedClient = ref.watch(scanHttpClientProvider);
   var active = true;
   bool inForeground() {
     final state = WidgetsBinding.instance.lifecycleState;
@@ -220,14 +461,58 @@ final scanRuntimeProvider = Provider<ScanQueueProcessor?>((ref) {
 
   final scanner = HttpInvoiceScannerService(
     baseUri: origin,
+    client: injectedClient,
     sessionToken: () async => active ? token : null,
   );
   final worker = ScanQueueProcessor(
     ref.watch(scanQueueProvider),
     canRun: () => active && inForeground(),
-    extract: (kind, pages) => scanner.extract(kind: kind, pages: pages),
+    loadHints: (campaignId, kind) =>
+        buildCampaignOcrHints(db, campaignId: campaignId, kind: kind),
+    isHighPrecisionJob: (jobId) =>
+        ref.read(highPrecisionScanJobsProvider).contains(jobId),
+    extractWithOptions: (kind, pages, {hints, highPrecision = false}) =>
+        scanner.extract(
+          kind: kind,
+          pages: pages,
+          hints: hints,
+          highPrecision: highPrecision,
+        ),
+    onJobFinished: (jobId) {
+      if (active) {
+        ref.read(highPrecisionScanJobsProvider.notifier).clear(jobId);
+      }
+    },
     onUnauthorized: () {
       if (active) ref.read(scanSessionProvider.notifier).end();
+    },
+    onJobCompleted: (campaignId, kind, extraction) {
+      if (!active) return;
+      final title = switch (kind) {
+        'purchase' => 'Nota de compra lista para revisar',
+        'grain' => 'Boleta de soya lista para revisar',
+        'quick_expense' => 'Gasto rápido listo para revisar',
+        _ => 'Comprobante listo para revisar',
+      };
+      final detailParts = <String>[
+        for (final candidate in [
+          extraction.header['supplier'],
+          extraction.header['number'],
+          extraction.header['industry'],
+        ])
+          if (candidate != null && candidate.trim().isNotEmpty) candidate.trim(),
+      ];
+      final body = detailParts.isEmpty
+          ? 'Toca para revisar y confirmar el comprobante.'
+          : '${detailParts.take(2).join(' · ')} — Toca para revisar.';
+      unawaited(
+        bridge.showLocalNotification(
+          id: 2101,
+          title: title,
+          body: body,
+          action: 'open_ocr_review',
+        ),
+      );
     },
   );
   Future<void> poll() async {
@@ -238,6 +523,16 @@ final scanRuntimeProvider = Provider<ScanQueueProcessor?>((ref) {
     }
   }
 
+  final networkSub = bridge.onNetworkAvailable.listen((_) {
+    unawaited(() async {
+      try {
+        await ref.read(scanQueueProvider).releasePendingBackoff();
+      } catch (_) {
+        // Proceed to poll even if backoff reset fails.
+      }
+      if (active) await poll();
+    }());
+  });
   final lifecycle = AppLifecycleListener(onResume: () => unawaited(poll()));
   final timer = Timer.periodic(
     const Duration(seconds: 15),
@@ -246,6 +541,7 @@ final scanRuntimeProvider = Provider<ScanQueueProcessor?>((ref) {
   unawaited(poll());
   ref.onDispose(() {
     active = false;
+    unawaited(networkSub.cancel());
     lifecycle.dispose();
     timer.cancel();
     scanner.close();

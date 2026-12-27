@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../../core/utils/scaled_decimal.dart';
 import '../domain/integral_report_data.dart';
+import 'excel_theme_builder.dart';
 
 /// Exports captured [IntegralReportData] snapshots to `.xlsx` and Unicode PDF
 /// files without recalculating totals, balances, or allocations.
@@ -21,7 +22,8 @@ class IntegralReportExportService {
 
   static const PdfColor _navyHeader = PdfColor.fromInt(0xFF1E3A8A);
   static const PdfColor _slateText = PdfColor.fromInt(0xFF0F172A);
-  static const PdfColor _headerBg = PdfColor.fromInt(0xFFF1F5F9);
+  static const PdfColor _zebraBg = PdfColor.fromInt(0xFFF8FAFC);
+  static const PdfColor _highlightBg = PdfColor.fromInt(0xFFDBEAFE);
   static const PdfColor _borderColor = PdfColor.fromInt(0xFFCBD5E1);
 
   /// Renders [report] into `.xlsx` bytes preserving exact cents, zero, blanks,
@@ -29,8 +31,6 @@ class IntegralReportExportService {
   Uint8List buildExcel(IntegralReportData report) {
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet();
-    final moneyStyle = CellStyle(numberFormat: NumFormat.standard_4);
-    final boldStyle = CellStyle(bold: true);
     final usedNames = <String>{};
 
     for (var i = 0; i < report.sections.length; i++) {
@@ -40,27 +40,91 @@ class IntegralReportExportService {
         excel.rename(defaultSheet, sheetName);
       }
       final sheet = excel[sheetName];
+      final lastCol = section.headers.length > 1
+          ? section.headers.length - 1
+          : 1;
 
-      _setText(sheet, 0, 0, report.title, style: boldStyle);
-      _setText(sheet, 1, 0, 'Campaña: ${report.campaignName}');
+      ExcelThemeBuilder.applyTitleBanner(
+        sheet,
+        row: 0,
+        lastCol: lastCol,
+        title: report.title,
+      );
+      _setText(
+        sheet,
+        1,
+        0,
+        'Campaña: ${report.campaignName}',
+        style: ExcelThemeBuilder.metaLabelStyle(),
+      );
       final subject = report.subject?.trim();
       if (subject != null && subject.isNotEmpty) {
-        _setText(sheet, 2, 0, subject);
+        _setText(
+          sheet,
+          2,
+          0,
+          subject,
+          style: ExcelThemeBuilder.metaValueStyle(),
+        );
       }
 
-      _setText(sheet, 4, 0, section.title, style: boldStyle);
-      for (var col = 0; col < section.headers.length; col++) {
-        _setText(sheet, 5, col, section.headers[col], style: boldStyle);
+      ExcelThemeBuilder.styleRowRange(
+        sheet,
+        row: 4,
+        startCol: 0,
+        endCol: lastCol,
+        style: ExcelThemeBuilder.sectionTitleStyle(),
+      );
+      _setText(
+        sheet,
+        4,
+        0,
+        section.title,
+        style: ExcelThemeBuilder.sectionTitleStyle(),
+      );
+
+      final moneyColumns = <int>{};
+      for (final row in section.rows) {
+        for (var col = 0; col < row.length; col++) {
+          if (row[col] is IntegralReportMoney) {
+            moneyColumns.add(col);
+          }
+        }
       }
+
+      final headerAlignments = <int, HorizontalAlign>{
+        for (var col = 0; col < section.headers.length; col++)
+          col: moneyColumns.contains(col)
+              ? HorizontalAlign.Right
+              : HorizontalAlign.Left,
+      };
+      ExcelThemeBuilder.applyTableHeaders(
+        sheet,
+        row: 5,
+        headers: section.headers,
+        alignments: headerAlignments,
+      );
 
       for (var rowIdx = 0; rowIdx < section.rows.length; rowIdx++) {
         final targetRow = 6 + rowIdx;
         final row = section.rows[rowIdx];
+        final isTotalRow = _isSummaryHighlightRow(row);
+        final isAlt = rowIdx.isOdd;
+
         for (var col = 0; col < row.length; col++) {
           final cellValue = row[col];
+          final isMoneyCol = moneyColumns.contains(col);
           switch (cellValue) {
             case IntegralReportText(:final value):
-              _setText(sheet, targetRow, col, value);
+              final style = isTotalRow
+                  ? ExcelThemeBuilder.grandTotalStyle(
+                      align: HorizontalAlign.Left,
+                    )
+                  : ExcelThemeBuilder.dataStyle(
+                      isAlternate: isAlt,
+                      align: HorizontalAlign.Left,
+                    );
+              _setText(sheet, targetRow, col, value, style: style);
             case IntegralReportMoney(:final cents):
               if (cents != null) {
                 final cell = sheet.cell(
@@ -70,11 +134,27 @@ class IntegralReportExportService {
                   ),
                 );
                 cell.value = DoubleCellValue(_centsToDouble(cents));
-                cell.cellStyle = moneyStyle;
+                cell.cellStyle = isTotalRow
+                    ? ExcelThemeBuilder.grandTotalStyle(
+                        align: HorizontalAlign.Right,
+                        numberFormat: ExcelThemeBuilder.currencyFormat,
+                      )
+                    : ExcelThemeBuilder.dataStyle(
+                        isAlternate: isAlt,
+                        align: isMoneyCol
+                            ? HorizontalAlign.Right
+                            : HorizontalAlign.Left,
+                        numberFormat: ExcelThemeBuilder.currencyFormat,
+                      );
               }
           }
         }
       }
+
+      ExcelThemeBuilder.autoFitColumns(
+        sheet,
+        skipRows: const {0, 1, 2, 4},
+      );
     }
 
     final bytes = excel.encode();
@@ -139,33 +219,71 @@ class IntegralReportExportService {
           header: (context) => pw.Padding(
             padding: const pw.EdgeInsets.only(bottom: 10),
             child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
-                pw.Text(
-                  report.title,
-                  style: pw.TextStyle(
-                    fontSize: 13,
-                    fontWeight: pw.FontWeight.bold,
+                pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: const pw.BoxDecoration(
                     color: _navyHeader,
+                    borderRadius: pw.BorderRadius.all(pw.Radius.circular(6)),
+                  ),
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [
+                      pw.Expanded(
+                        child: pw.Column(
+                          crossAxisAlignment: pw.CrossAxisAlignment.start,
+                          children: [
+                            pw.Text(
+                              report.title,
+                              style: pw.TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: pw.FontWeight.bold,
+                                color: PdfColors.white,
+                              ),
+                            ),
+                            pw.SizedBox(height: 2),
+                            pw.Text(
+                              'Campaña: ${report.campaignName}',
+                              style: const pw.TextStyle(
+                                fontSize: 8.5,
+                                color: PdfColors.white,
+                              ),
+                            ),
+                            if (subject != null && subject.isNotEmpty)
+                              pw.Text(
+                                subject,
+                                style: const pw.TextStyle(
+                                  fontSize: 8.5,
+                                  color: PdfColors.white,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      pw.SizedBox(width: 8),
+                      pw.Text(
+                        'AgroHoy',
+                        style: pw.TextStyle(
+                          fontSize: 10,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                pw.SizedBox(height: 2),
-                pw.Text(
-                  'Campaña: ${report.campaignName}',
-                  style: const pw.TextStyle(fontSize: 9, color: _slateText),
-                ),
-                if (subject != null && subject.isNotEmpty)
-                  pw.Text(
-                    subject,
-                    style: const pw.TextStyle(fontSize: 9, color: _slateText),
-                  ),
-                pw.SizedBox(height: 4),
+                pw.SizedBox(height: 6),
                 pw.Text(
                   section.title,
                   style: pw.TextStyle(
                     fontSize: 10,
                     fontWeight: pw.FontWeight.bold,
-                    color: _slateText,
+                    color: _navyHeader,
                   ),
                 ),
               ],
@@ -187,10 +305,24 @@ class IntegralReportExportService {
               headerStyle: pw.TextStyle(
                 fontSize: 8,
                 fontWeight: pw.FontWeight.bold,
-                color: _slateText,
+                color: PdfColors.white,
               ),
-              headerDecoration: const pw.BoxDecoration(color: _headerBg),
+              headerDecoration: const pw.BoxDecoration(color: _navyHeader),
               cellStyle: const pw.TextStyle(fontSize: 8, color: _slateText),
+              rowDecoration: const pw.BoxDecoration(color: PdfColors.white),
+              oddRowDecoration: const pw.BoxDecoration(color: _zebraBg),
+              cellDecoration: (index, dataValue, rowNum) {
+                if (rowNum <= 0) {
+                  return const pw.BoxDecoration();
+                }
+                final dataIndex = rowNum - 1;
+                if (dataIndex >= 0 &&
+                    dataIndex < section.rows.length &&
+                    _isSummaryHighlightRow(section.rows[dataIndex])) {
+                  return const pw.BoxDecoration(color: _highlightBg);
+                }
+                return const pw.BoxDecoration();
+              },
               cellPadding: const pw.EdgeInsets.symmetric(
                 horizontal: 5,
                 vertical: 4,
@@ -246,6 +378,18 @@ class IntegralReportExportService {
     }
     await file.writeAsBytes(bytes, flush: true);
     return file;
+  }
+
+  static bool _isSummaryHighlightRow(List<IntegralReportCell> row) {
+    if (row.isEmpty) {
+      return false;
+    }
+    final first = row.first;
+    if (first is! IntegralReportText) {
+      return false;
+    }
+    final normalized = first.value.trim().toLowerCase();
+    return normalized.startsWith('total') || normalized.startsWith('saldo');
   }
 
   static void _setText(

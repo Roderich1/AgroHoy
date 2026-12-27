@@ -11,6 +11,7 @@ import '../../../core/widgets/database_error_mapper.dart';
 import '../../../core/widgets/dirty_form_guard.dart';
 import '../../../core/widgets/field_date_chips.dart';
 import '../../../core/widgets/field_feedback.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../campanas/domain/campana_models.dart';
 import '../../compras/domain/purchase_draft.dart';
 import '../../ocr/data/product_alias_matcher.dart';
@@ -244,7 +245,8 @@ class _SaleLiquidationFormSheetState
         if (prices.length == 1) {
           _pricePerTonneController.text = prices.single ?? '';
         }
-        for (final line in scan.lines) {
+        for (var i = 0; i < scan.lines.length; i++) {
+          final line = scan.lines[i];
           final net = line['netWeight'] ?? '';
           final matchedPlotId = _matchPlotForScannedProducer(
             line['producer'],
@@ -266,6 +268,7 @@ class _SaleLiquidationFormSheetState
                 if (line['producer'] case final producer?)
                   'Productor leído: $producer',
               ].join(' · '),
+              ocrWarnings: ScanReviewEvidence.lineWarnings(scan, i),
             ),
           );
         }
@@ -839,6 +842,25 @@ class _SaleLiquidationFormSheetState
                           ),
                         ),
                       ),
+                      if (widget.scanReview != null &&
+                          widget.scanReview!.pages.isNotEmpty)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => showMemoryPhotoViewerDialog(
+                            context,
+                            pages: widget.scanReview!.pages,
+                            title: 'Boleta escaneada',
+                          ),
+                          icon: const Icon(
+                            Icons.photo_library_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Ver foto'),
+                        ),
                       IconButton(
                         tooltip: 'Cerrar',
                         onPressed: _isSaving
@@ -1363,9 +1385,19 @@ class _CompactTripCard extends StatelessWidget {
         : '${plot!.productor.nombre} (${plot!.lote.nombreLote})';
     final hasDigitSwap = audit?.hasDigitTransposition ?? false;
     final hasWeightDiff = audit?.hasWeightDiscrepancy ?? false;
+    final hasOcrWarnings = trip.ocrWarnings.isNotEmpty;
 
     return Card(
       clipBehavior: Clip.antiAlias,
+      shape: hasOcrWarnings
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: semantic.warningFg.withValues(alpha: 0.55),
+                width: 1.5,
+              ),
+            )
+          : null,
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -1437,6 +1469,39 @@ class _CompactTripCard extends StatelessWidget {
                           ),
                       ],
                     ),
+                    if (hasOcrWarnings) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: semantic.warningBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 14,
+                              color: semantic.warningFg,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                trip.ocrWarnings.join(' · '),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: semantic.warningFg,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

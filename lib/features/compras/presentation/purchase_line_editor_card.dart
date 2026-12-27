@@ -99,8 +99,22 @@ class _CompactPurchaseLineCard extends StatelessWidget {
         ? 'Recibido'
         : 'Por recoger';
 
+    final hasOcrWarnings = line.ocrWarnings.isNotEmpty;
+    final readSubtotal = line.readSubtotalText?.trim();
+    final hasReadSubtotal = readSubtotal != null && readSubtotal.isNotEmpty;
+    final currencySymbol = isUsd ? '\$us' : 'Bs';
+
     return Card(
       clipBehavior: Clip.antiAlias,
+      shape: hasOcrWarnings
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: semantic.warningFg.withValues(alpha: 0.55),
+                width: 1.5,
+              ),
+            )
+          : null,
       child: InkWell(
         onTap: isSaving ? null : onTap,
         child: Padding(
@@ -150,14 +164,61 @@ class _CompactPurchaseLineCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      '$destLabel · $deliveryLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '$destLabel · $deliveryLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (line.saveAlias && product != null)
+                          StatusBadge(
+                            label: 'Guardar alias',
+                            backgroundColor: colorScheme.primaryContainer,
+                            foregroundColor: colorScheme.onPrimaryContainer,
+                          ),
+                      ],
                     ),
+                    if (hasOcrWarnings) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: semantic.warningBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 14,
+                              color: semantic.warningFg,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                '${line.ocrWarnings.join(' · ')}'
+                                '${hasReadSubtotal ? ' · Leído: $currencySymbol $readSubtotal' : ''}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: semantic.warningFg,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

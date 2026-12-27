@@ -18,11 +18,13 @@ final class OcrSavedSettings {
     this.origin,
     this.token,
     this.rememberToken = false,
+    this.consentedHosts = const <String>{},
   });
 
   final Uri? origin;
   final String? token;
   final bool rememberToken;
+  final Set<String> consentedHosts;
 }
 
 /// Persists OCR gateway settings in `<supportDir>/ocr_config.json`, outside
@@ -62,10 +64,20 @@ final class OcrSettingsStore {
       final token = rememberToken && rawToken is String && rawToken.trim().isNotEmpty
           ? rawToken.trim()
           : null;
+      final rawHosts = decoded['consentedHosts'];
+      final consentedHosts = <String>{};
+      if (rawHosts is List) {
+        for (final entry in rawHosts) {
+          if (entry is String && entry.trim().isNotEmpty) {
+            consentedHosts.add(entry.trim().toLowerCase());
+          }
+        }
+      }
       return OcrSavedSettings(
         origin: origin,
         token: token,
         rememberToken: rememberToken && token != null,
+        consentedHosts: Set<String>.unmodifiable(consentedHosts),
       );
     } catch (_) {
       return const OcrSavedSettings();
@@ -75,11 +87,17 @@ final class OcrSettingsStore {
   /// Saves [origin] and, only when [rememberToken] is `true` and [token] is
   /// non-empty, persists the operator bearer token locally. When
   /// [rememberToken] is `false`, any previously persisted token is removed.
+  /// Existing [consentedHosts] are preserved unless explicitly overridden.
   Future<void> save({
     required Uri origin,
     required String? token,
     required bool rememberToken,
+    Set<String>? consentedHosts,
   }) async {
+    final existing = consentedHosts == null ? await load() : null;
+    final mergedHosts = _normalizeHosts(
+      consentedHosts ?? existing!.consentedHosts,
+    );
     final cleanToken = token?.trim();
     final shouldPersistToken =
         rememberToken && cleanToken != null && cleanToken.isNotEmpty;
@@ -87,6 +105,7 @@ final class OcrSettingsStore {
       'origin': origin.toString(),
       'rememberToken': shouldPersistToken,
       if (shouldPersistToken) 'token': cleanToken,
+      if (mergedHosts.isNotEmpty) 'consentedHosts': mergedHosts,
     };
     final file = await _resolveFile();
     if (!file.parent.existsSync()) {
@@ -95,20 +114,53 @@ final class OcrSettingsStore {
     file.writeAsStringSync(jsonEncode(payload), flush: true);
   }
 
-  /// Removes any saved token while preserving the saved HTTPS origin, if any.
+  /// Records that the operator explicitly authorized sending scan pages to
+  /// [host] so future uploads to the same host skip repeating the checkbox.
+  Future<void> markHostConsented(String host) async {
+    final normalized = host.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return;
+    }
+    try {
+      final current = await load();
+      final mergedHosts = _normalizeHosts({
+        ...current.consentedHosts,
+        normalized,
+      });
+      final payload = <String, Object?>{
+        if (current.origin != null) 'origin': current.origin.toString(),
+        'rememberToken': current.rememberToken && current.token != null,
+        if (current.rememberToken && current.token != null)
+          'token': current.token,
+        'consentedHosts': mergedHosts,
+      };
+      final file = await _resolveFile();
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
+      file.writeAsStringSync(jsonEncode(payload), flush: true);
+    } catch (_) {
+      // Best-effort local persistence only.
+    }
+  }
+
+  /// Removes any saved token while preserving the saved HTTPS origin and any
+  /// consented hosts.
   Future<void> clearToken() async {
     try {
       final current = await load();
       final file = await _resolveFile();
-      if (current.origin == null) {
+      final hosts = _normalizeHosts(current.consentedHosts);
+      if (current.origin == null && hosts.isEmpty) {
         if (file.existsSync()) {
           file.deleteSync();
         }
         return;
       }
       final payload = <String, Object?>{
-        'origin': current.origin.toString(),
+        if (current.origin != null) 'origin': current.origin.toString(),
         'rememberToken': false,
+        if (hosts.isNotEmpty) 'consentedHosts': hosts,
       };
       if (!file.parent.existsSync()) {
         file.parent.createSync(recursive: true);
@@ -117,6 +169,14 @@ final class OcrSettingsStore {
     } catch (_) {
       // Best-effort local cleanup only.
     }
+  }
+
+  static List<String> _normalizeHosts(Iterable<String> hosts) {
+    final set = <String>{
+      for (final h in hosts)
+        if (h.trim().isNotEmpty) h.trim().toLowerCase(),
+    };
+    return set.toList()..sort();
   }
 
   static Uri? _parseHttpsOrigin(String raw) {

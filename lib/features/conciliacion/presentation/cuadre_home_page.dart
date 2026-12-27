@@ -19,9 +19,12 @@ import '../../aplicaciones/data/aplicaciones_repository.dart';
 import '../../aplicaciones/presentation/application_detail_sheet.dart';
 import '../../aplicaciones/presentation/application_form_sheet.dart';
 import '../../aplicaciones/presentation/application_providers.dart';
+import '../../asistente/presentation/campaign_assistant_sheet.dart';
+import '../../apuntes/data/voice_note_queue_store.dart';
 import '../../apuntes/presentation/field_notes_inbox_page.dart';
 import '../../apuntes/presentation/field_notes_providers.dart';
 import '../../apuntes/presentation/quick_note_sheet.dart';
+import '../../apuntes/presentation/voice_note_runtime.dart';
 import '../../caja_comun/domain/cash_ledger.dart';
 import '../../caja_comun/presentation/cash_ledger_providers.dart';
 import '../../caja_comun/presentation/cash_movement_form_sheet.dart';
@@ -34,6 +37,7 @@ import '../../compras/presentation/compras_providers.dart';
 import '../../compras/presentation/purchase_detail_sheet.dart';
 import '../../compras/presentation/purchase_form_sheet.dart';
 import '../../costos_operativos/data/operating_costs_repository.dart';
+import '../../exportacion/presentation/exportacion_providers.dart';
 import '../../inventario/presentation/bodega_providers.dart';
 import '../../ocr/data/scan_queue_repository.dart';
 import '../../ocr/presentation/quick_expense_scan_flow.dart';
@@ -43,6 +47,7 @@ import '../../ventas/data/ventas_repository.dart';
 import '../../ventas/presentation/sale_liquidation_detail_sheet.dart';
 import '../../ventas/presentation/sale_liquidation_form_sheet.dart';
 import '../../ventas/presentation/ventas_providers.dart';
+import 'global_search_sheet.dart';
 
 final _pendingPickupCountProvider = StreamProvider.autoDispose
     .family<int, String>((ref, campaignId) {
@@ -207,6 +212,17 @@ class _CuadreHomePageState extends ConsumerState<CuadreHomePage> {
               ref.read(selectedCampaignIdProvider.notifier).select(value),
         ),
         actions: [
+          if (selectedCampaign != null)
+            IconButton(
+              key: const ValueKey<String>('global-search-button'),
+              tooltip: 'Buscar en la campaña',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: () => showGlobalSearchSheet(
+                context,
+                campaign: selectedCampaign,
+              ),
+              icon: const Icon(Icons.search_rounded),
+            ),
           const SyncStatusActionButton(),
           IconButton(
             key: const ValueKey<String>('theme-mode-toggle'),
@@ -342,6 +358,17 @@ class _CuadreHomePageState extends ConsumerState<CuadreHomePage> {
           const SizedBox(height: 10),
           GroupedMenuCard(
             items: [
+              if (selectedCampaign != null)
+                GroupedMenuItem(
+                  icon: Icons.auto_awesome_outlined,
+                  iconColor: colorScheme.primary,
+                  title: 'Pregúntale a AgroHoy',
+                  subtitle: 'Consulta caja, stock, etapas y socios con IA',
+                  onTap: () => showCampaignAssistantSheet(
+                    context,
+                    campaign: selectedCampaign,
+                  ),
+                ),
               if (selectedCampaign != null)
                 GroupedMenuItem(
                   icon: Icons.fact_check_outlined,
@@ -970,9 +997,26 @@ class _PendingInboxSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notesAsync = ref.watch(pendingFieldNotesProvider(campaign.id));
+    final voiceNotes = ref
+        .watch(voiceNoteQueueProvider)
+        .where((item) => item.campaignId == campaign.id)
+        .toList(growable: false);
+    final readyVoiceCount = voiceNotes
+        .where((item) => item.state == QueuedVoiceNoteState.ready)
+        .length;
+    final pendingVoiceCount = voiceNotes
+        .where(
+          (item) =>
+              item.state == QueuedVoiceNoteState.pending ||
+              item.state == QueuedVoiceNoteState.error,
+        )
+        .length;
     final shortagesAsync = ref.watch(pendingShortagesProvider(campaign.id));
     final pickupAsync = ref.watch(_pendingPickupCountProvider(campaign.id));
     final scansAsync = ref.watch(_pendingReviewScansProvider(campaign.id));
+    final backupFreshness = ref
+        .watch(backupFreshnessProvider(campaign.id))
+        .value;
 
     final notesCount = notesAsync.value?.length ?? 0;
     final shortageCount = shortagesAsync.value?.length ?? 0;
@@ -990,6 +1034,38 @@ class _PendingInboxSection extends ConsumerWidget {
     final semantic = context.semanticColors;
     final encodedCampaignId = Uri.encodeQueryComponent(campaign.id);
 
+    if (readyVoiceCount > 0) {
+      items.add(
+        _PendingCard(
+          icon: Icons.mic_rounded,
+          label: readyVoiceCount == 1
+              ? '1 nota de voz lista para revisar'
+              : '$readyVoiceCount notas de voz listas para revisar',
+          bg: semantic.successBg,
+          fg: semantic.successFg,
+          onTap: () => showFieldNotesInboxSheet(
+            context,
+            campaignId: campaign.id,
+          ),
+        ),
+      );
+    }
+    if (pendingVoiceCount > 0) {
+      items.add(
+        _PendingCard(
+          icon: Icons.mic_rounded,
+          label: pendingVoiceCount == 1
+              ? '1 nota de voz pendiente de señal'
+              : '$pendingVoiceCount notas de voz pendientes de señal',
+          bg: semantic.warningBg,
+          fg: semantic.warningFg,
+          onTap: () => showFieldNotesInboxSheet(
+            context,
+            campaignId: campaign.id,
+          ),
+        ),
+      );
+    }
     if (notesCount > 0) {
       items.add(
         _PendingCard(
@@ -1048,6 +1124,34 @@ class _PendingInboxSection extends ConsumerWidget {
             campaign: campaign,
             encodedCampaignId: encodedCampaignId,
             reviewScans: reviewScans,
+          ),
+        ),
+      );
+    }
+    if (backupFreshness != null &&
+        backupFreshness.level == BackupFreshnessLevel.stale) {
+      items.add(
+        _PendingCard(
+          icon: Icons.backup_outlined,
+          label:
+              'Último respaldo hace ${backupFreshness.daysSinceLastBackup} días · Crear respaldo',
+          bg: semantic.warningBg,
+          fg: semantic.warningFg,
+          onTap: () => context.push(
+            '/inicio/exportar?campanaId=$encodedCampaignId',
+          ),
+        ),
+      );
+    } else if (backupFreshness != null &&
+        backupFreshness.level == BackupFreshnessLevel.missing) {
+      items.add(
+        _PendingCard(
+          icon: Icons.shield_outlined,
+          label: 'Sin respaldo local (.zip) · Proteger campaña',
+          bg: semantic.warningBg,
+          fg: semantic.warningFg,
+          onTap: () => context.push(
+            '/inicio/exportar?campanaId=$encodedCampaignId',
           ),
         ),
       );

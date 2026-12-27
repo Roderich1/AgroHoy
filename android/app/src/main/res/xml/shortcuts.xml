@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan_purchase"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_scan_purchase_short"
+        android:shortcutLongLabel="@string/shortcut_scan_purchase_long">
+        <intent
+            android:action="dev.agrohoy.agrohoy.SHORTCUT"
+            android:targetPackage="dev.agrohoy.agrohoy"
+            android:targetClass="dev.agrohoy.agrohoy.MainActivity">
+            <extra
+                android:name="shortcut_action"
+                android:value="scan_purchase" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_note_short"
+        android:shortcutLongLabel="@string/shortcut_quick_note_long">
+        <intent
+            android:action="dev.agrohoy.agrohoy.SHORTCUT"
+            android:targetPackage="dev.agrohoy.agrohoy"
+            android:targetClass="dev.agrohoy.agrohoy.MainActivity">
+            <extra
+                android:name="shortcut_action"
+                android:value="quick_note" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_application"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_application_short"
+        android:shortcutLongLabel="@string/shortcut_new_application_long">
+        <intent
+            android:action="dev.agrohoy.agrohoy.SHORTCUT"
+            android:targetPackage="dev.agrohoy.agrohoy"
+            android:targetClass="dev.agrohoy.agrohoy.MainActivity">
+            <extra
+                android:name="shortcut_action"
+                android:value="new_application" />
+        </intent>
+    </shortcut>
+</shortcuts>
