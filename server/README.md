@@ -8,7 +8,7 @@ Inject these environment variables from your deployment's secret/config store:
 - **Gemini (primary):**
   - `GEMINI_API_KEY`: upstream Gemini credential available only to this process (sent exclusively via `x-goog-api-key`, never in URLs or logs).
   - `OCR_GEMINI_MODEL`: optional (defaults to `gemini-2.5-flash`).
-  - `OCR_GEMINI_THINKING_BUDGET`: optional non-negative integer controlling `generationConfig.thinkingConfig.thinkingBudget` (defaults to `0` for lower OCR latency; set to `none` to omit `thinkingConfig`). Transient upstream `429`/`503` responses perform 1 short retry (`1200 ms`) before returning an error.
+  - `OCR_GEMINI_THINKING_BUDGET`: optional non-negative integer controlling `generationConfig.thinkingConfig.thinkingBudget` (defaults to `0` on `gemini-2.5-*` models for lower latency, and is omitted by default on Gemini 3+ / other models such as `gemini-3.5-flash-lite`; set to `none` to force omitting `thinkingConfig`). Transient upstream `429`/`503` responses perform 1 short retry (`1200 ms`) before returning an error.
 - **OpenAI (secondary):**
   - `OPENAI_API_KEY`: upstream credential available only to this process.
   - `OCR_OPENAI_MODEL`: a deployed model supporting both [image inputs](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).

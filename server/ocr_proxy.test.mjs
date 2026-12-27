@@ -7,6 +7,7 @@ import {
   createGeminiVoiceExtractor,
   createOcrServer,
   createOpenAiExtractor,
+  defaultThinkingBudgetForModel,
 } from './ocr_proxy.mjs';
 
 const operatorToken = 'fixture-operator-bearer-not-a-real-token';
@@ -855,4 +856,66 @@ test('POST /v1/assistant/ask enforces auth, 501, 400, 413, and 200 with health a
   assert.equal(res200.headers.get('cache-control'), 'no-store');
   assert.deepEqual(seenHistory, [{ role: 'user', text: 'Hola' }]);
   assert.deepEqual(await res200.json(), assistantFixture);
+});
+
+test('omits thinkingConfig by default on non-2.5 Gemini models across all endpoints', async () => {
+  assert.equal(defaultThinkingBudgetForModel('gemini-2.5-flash'), 0);
+  assert.equal(defaultThinkingBudgetForModel('gemini-2.5-flash-lite'), 0);
+  assert.equal(defaultThinkingBudgetForModel('gemini-3.5-flash-lite'), null);
+  assert.equal(defaultThinkingBudgetForModel('gemini-3-flash'), null);
+
+  const seenThinkingConfigs = [];
+  const makeFetcher = (responsePayload) => async (_url, req) => {
+    const body = JSON.parse(req.body);
+    seenThinkingConfigs.push({
+      hasThinkingConfig: Object.hasOwn(body.generationConfig, 'thinkingConfig'),
+      thinkingConfig: body.generationConfig.thinkingConfig,
+    });
+    return new Response(JSON.stringify({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: JSON.stringify(responsePayload) }] },
+      }],
+    }), { status: 200 });
+  };
+
+  const assistantPayload = {
+    answer: 'Caja disponible: Bs 100.00.',
+    highlights: ['Caja: Bs 100.00'],
+    followUps: [],
+    dataSufficient: true,
+  };
+
+  const extract35 = createGeminiExtractor({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    fetcher: makeFetcher(fixture),
+  });
+  const voice35 = createGeminiVoiceExtractor({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    fetcher: makeFetcher(voiceFixture),
+  });
+  const ask35 = createGeminiAssistant({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    fetcher: makeFetcher(assistantPayload),
+  });
+  const extract25 = createGeminiExtractor({
+    apiKey,
+    model: 'gemini-2.5-flash',
+    fetcher: makeFetcher(fixture),
+  });
+
+  await extract35('purchase', [jpeg]);
+  await voice35(sampleMp4, 'audio/mp4');
+  await ask35('Resumen', { cash: { availableBs: 'Bs 100.00' } });
+  await extract25('purchase', [jpeg]);
+
+  assert.deepEqual(seenThinkingConfigs, [
+    { hasThinkingConfig: false, thinkingConfig: undefined },
+    { hasThinkingConfig: false, thinkingConfig: undefined },
+    { hasThinkingConfig: false, thinkingConfig: undefined },
+    { hasThinkingConfig: true, thinkingConfig: { thinkingBudget: 0 } },
+  ]);
 });

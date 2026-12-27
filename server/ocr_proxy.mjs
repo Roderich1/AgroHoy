@@ -652,8 +652,16 @@ async function safeUpstreamErrorDetail(response, apiKey) {
       const parsed = JSON.parse(text);
       const status = typeof parsed?.error?.status === 'string' ? parsed.error.status : '';
       const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
-      if (status || message) {
-        summary = [status, message].filter(Boolean).join(': ');
+      const violations = Array.isArray(parsed?.error?.details)
+        ? parsed.error.details
+            .flatMap((d) => (Array.isArray(d?.fieldViolations) ? d.fieldViolations : []))
+            .map((v) => [v?.field, v?.description].filter((s) => typeof s === 'string' && s.trim()).join(': '))
+            .filter(Boolean)
+            .slice(0, 3)
+            .join('; ')
+        : '';
+      if (status || message || violations) {
+        summary = [status, message, violations].filter(Boolean).join(': ');
       }
     } catch {
       // Keep plain-text snippet fallback.
@@ -669,12 +677,16 @@ async function safeUpstreamErrorDetail(response, apiKey) {
   }
 }
 
+export function defaultThinkingBudgetForModel(model) {
+  return typeof model === 'string' && /^gemini-2\.5(?:-|$)/i.test(model.trim()) ? 0 : null;
+}
+
 export function createGeminiExtractor({
   apiKey,
   model = 'gemini-2.5-flash',
   fetcher = globalThis.fetch,
   timeoutMs = 42_000,
-  thinkingBudget = 0,
+  thinkingBudget = defaultThinkingBudgetForModel(model),
   maxRetries = 1,
   retryDelayMs = 1200,
 }) {
@@ -775,7 +787,7 @@ export function createGeminiVoiceExtractor({
   model = 'gemini-2.5-flash',
   fetcher = globalThis.fetch,
   timeoutMs = 35_000,
-  thinkingBudget = 0,
+  thinkingBudget = defaultThinkingBudgetForModel(model),
   maxRetries = 1,
   retryDelayMs = 1200,
 }) {
@@ -878,7 +890,7 @@ export function createGeminiAssistant({
   model = 'gemini-2.5-flash',
   fetcher = globalThis.fetch,
   timeoutMs = 35_000,
-  thinkingBudget = 0,
+  thinkingBudget = defaultThinkingBudgetForModel(model),
   maxRetries = 1,
   retryDelayMs = 1200,
 }) {
@@ -1278,7 +1290,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (provider === 'gemini') {
       model = process.env.OCR_GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
       const rawBudget = process.env.OCR_GEMINI_THINKING_BUDGET?.trim().toLowerCase() ?? '';
-      let thinkingBudget = 0;
+      let thinkingBudget = defaultThinkingBudgetForModel(model);
       if (rawBudget === 'null' || rawBudget === 'none') {
         thinkingBudget = null;
       } else if (rawBudget !== '') {
